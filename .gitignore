@@ -1,0 +1,11 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 应用运行时产物（AI 生成输出与 .history 备份，属本机数据不入库）
+AIFiles/
+shenzhen.json
+
+# 本地截图与调试产物
+preview/
+*.log

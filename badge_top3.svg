@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c81e2b"/>
+      <stop offset="55%" stop-color="#8e0f1c"/>
+      <stop offset="100%" stop-color="#5c0710"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffe9a8"/>
+      <stop offset="45%" stop-color="#f0b429"/>
+      <stop offset="100%" stop-color="#a86b00"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff3c4"/>
+      <stop offset="50%" stop-color="#e0a21a"/>
+      <stop offset="100%" stop-color="#8a5a00"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- 盾牌主体 -->
+  <path d="M150 18 L268 78 L268 250 Q268 350 150 402 Q32 350 32 250 L32 78 Z"
+        fill="url(#bg)" stroke="url(#gold)" stroke-width="6"/>
+  <path d="M150 34 L254 88 L254 248 Q254 340 150 386 Q46 340 46 248 L46 88 Z"
+        fill="none" stroke="#ff6b6b" stroke-width="1.5" opacity="0.55"/>
+
+  <!-- 两侧翼饰 -->
+  <path d="M32 78 L8 60 L20 96 L2 108 L26 112 Z" fill="url(#gold)" opacity="0.9"/>
+  <path d="M268 78 L292 60 L280 96 L298 108 L274 112 Z" fill="url(#gold)" opacity="0.9"/>
+
+  <!-- 头像圆环 -->
+  <circle cx="150" cy="128" r="62" fill="url(#ring)" filter="url(#glow)"/>
+  <circle cx="150" cy="128" r="50" fill="#1a1a1a"/>
+  <circle cx="150" cy="128" r="50" fill="none" stroke="#ffe9a8" stroke-width="2" opacity="0.7"/>
+  <text x="150" y="136" font-family="Arial, sans-serif" font-size="15"
+        fill="#7a7a7a" text-anchor="middle">头像</text>
+
+  <!-- TOP3 横幅 -->
+  <path d="M78 196 L222 196 L210 236 L90 236 Z" fill="url(#gold)" stroke="#8a5a00" stroke-width="2"/>
+  <path d="M150 236 L164 252 L150 268 L136 252 Z" fill="url(#gold)"/>
+  <text x="150" y="224" font-family="Impact, Arial Black, sans-serif" font-size="30"
+        fill="#6b2b00" text-anchor="middle" letter-spacing="2">TOP3</text>
+
+  <!-- 底部装饰 -->
+  <path d="M150 300 L158 316 L150 332 L142 316 Z" fill="url(#gold)" opacity="0.85"/>
+  <circle cx="150" cy="352" r="4" fill="#ffe9a8" opacity="0.8"/>
+</svg>
