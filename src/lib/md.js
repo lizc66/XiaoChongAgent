@@ -11,7 +11,7 @@ function inline(s) {
   return s
     // Markdown 图片 ![alt](https://…) → 内联 <img>（点击新标签打开原图）。须在链接规则前执行，否则被 []() 吞掉。
     // 文本已 esc 转义，URL 里的 & 是 &amp; 实体，浏览器解析属性时会还原
-    .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^)\s]+)\)/g, '<a class="md-img-wrap" href="$2" target="_blank" rel="noopener" title="点击查看原图"><img class="md-img" src="$2" alt="$1" loading="lazy" /></a>')
+    .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^)\s]+)\)/g, '<span class="md-img-box"><a class="md-img-wrap" href="$2" data-img="$2" title="点击预览大图"><img class="md-img" src="$2" alt="$1" loading="lazy" /></a><button class="md-img-dl" type="button" data-act="img-download" data-url="$2" title="下载图片"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg><span>下载</span></button></span>')
     // Markdown 链接 [来源名](https://…)：新标签打开（在转义后的文本上运行，href 已安全）
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a class="ext-link" href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/`([^`]+)`/g, (all, code) => {

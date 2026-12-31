@@ -449,8 +449,12 @@
 
     <!-- 图片全屏预览 -->
     <div v-if="previewSrc" class="lightbox" @click="previewSrc = null">
-      <img :src="previewSrc" alt="预览" />
-      <div class="lightbox-tip">点击任意处关闭</div>
+      <img :src="previewSrc" alt="预览" @click.stop />
+      <button class="lightbox-dl" type="button" @click.stop="downloadImage(previewSrc)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="m7 11 5 5 5-5" /><path d="M5 21h14" /></svg>
+        下载图片
+      </button>
+      <div class="lightbox-tip">点击空白处关闭</div>
     </div>
 
     <!-- 发布分享弹层：AIFiles 文件 → 局域网 /share 链接 + 二维码 -->
@@ -866,6 +870,19 @@ function openContentPreview(content, lang) {
 }
 /** 回答区 markdown 的事件委托：处理文件路径点击（查看源码）与代码块上的 预览/复制 按钮（v-html 无法直接绑定事件） */
 function onMdClick(e) {
+  // 回答区图片：点击进入全屏预览（替代新标签打开）；下载按钮独立处理
+  const imgLink = e.target.closest('a.md-img-wrap')
+  if (imgLink) {
+    e.preventDefault()
+    previewSrc.value = imgLink.dataset.img || imgLink.getAttribute('href')
+    return
+  }
+  const dlBtn = e.target.closest('button[data-act="img-download"]')
+  if (dlBtn) {
+    e.preventDefault()
+    downloadImage(dlBtn.dataset.url || dlBtn.getAttribute('data-url'))
+    return
+  }
   // 外部链接：右侧预览面板打开（代理嵌入），不再跳新浏览器窗口
   const ext = e.target.closest('a.ext-link')
   if (ext) {
@@ -970,6 +987,46 @@ function userText(m) {
   return (m.content || '')
     .replace(/\n*【附件：.+?】\n```[\s\S]*?\n```/g, '')
     .trim()
+}
+
+/** 下载图片：优先 fetch 成 Blob 触发保存（经本地 /proxy 规避跨域）；失败则新标签打开原图让用户右键保存 */
+async function downloadImage(url) {
+  if (!url) return
+  const nameOf = (u) => {
+    try {
+      if (/^data:/i.test(u)) return 'image.png'
+      const p = new URL(u).pathname
+      const seg = decodeURIComponent(p.split('/').pop() || '')
+      return /\.[a-z0-9]{2,5}$/i.test(seg) ? seg : 'image.png'
+    } catch {
+      return 'image.png'
+    }
+  }
+  try {
+    let res = null
+    try {
+      res = await fetch(url)
+    } catch {}
+    // 跨域图片直连常被 CORS 拦截，走本地代理再取一次
+    if ((!res || !res.ok) && /^https?:\/\//i.test(url)) {
+      res = await fetch('/proxy?target=' + encodeURIComponent(url))
+    }
+    if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 'fetch failed'))
+    const blob = await res.blob()
+    const objUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = objUrl
+    a.download = nameOf(url)
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1000)
+    toast('已开始下载图片', 'ok')
+  } catch (e) {
+    // 兜底：新标签打开原图，用户可右键另存
+    window.open(url, '_blank', 'noopener')
+    toast('无法直接下载，已在新标签打开原图（可右键保存）', 'err')
+  }
 }
 
 /** 引用消息：把该消息内容折叠成引用块放进输入框，方便针对性追问 */
@@ -2320,14 +2377,27 @@ function statusText(t) {
   if (t.status === 'streaming') return '生成中…'
   return t.status === 'running' ? '执行中…' : '完成'
 }
-/** 代码卡片的展示源：已归档轮次的调用 + 流式中的 live 调用。
- *  每轮开始会把 m.toolCalls 清空装本轮 live 记录，已完成的卡片靠归档轮次持续显示（跨轮不丢）。 */
+/** 中间辅助脚本判定：写入的是脚本类文件（.py/.sh/.bat/.ps1/.cmd 或 scripts 目录）且同条消息里被 exec_command 执行过
+ *  → 属于"完成任务的过程脚本"，不在对话里展示代码卡片，只保留最终成果与结论 */
+const HELPER_SCRIPT_RE = /(?:^|[\\/])scripts[\\/]|\.(py|sh|bat|cmd|ps1)$/i
 function displayCallsOf(m) {
   const out = []
   const rounds = Array.isArray(m.toolCallRounds) ? m.toolCallRounds : []
   for (const rd of rounds) for (const t of rd.calls || []) out.push(t)
   if (m.toolCalls && m.toolCalls.length) for (const t of m.toolCalls) out.push(t)
-  return out
+  const execCmds = out
+    .filter((t) => t.name === 'exec_command')
+    .map((t) => String((t.args && t.args.command) || ''))
+  const isHiddenHelper = (t) => {
+    if (!t || t.name !== 'write_file') return false
+    const p = String((t.args && t.args.path) || '')
+    if (!p || !HELPER_SCRIPT_RE.test(p)) return false
+    // AIFiles\scripts\ 目录里的都是过程脚本，直接隐藏（流式期间也不会闪现）
+    if (/(?:^|[\\/])scripts[\\/]/i.test(p)) return true
+    const base = p.replace(/\\/g, '/').split('/').pop() || ''
+    return !!base && execCmds.some((c) => c.includes(base))
+  }
+  return out.filter((t) => !isHiddenHelper(t))
 }
 
 // ---------- Agent 流程步骤视图：把工具调用转成「图标 + 业务标题 + 摘要 + 耗时 + 状态」的结构化步骤 ----------
