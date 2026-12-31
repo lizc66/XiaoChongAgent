@@ -90,13 +90,14 @@ export async function chatStream(opts) {
     }))
     if (reasoning && onReasoning) onReasoning(reasoning, reasoning)
     if (content && onDelta) onDelta(content, content)
-    return { content, reasoning, toolCalls }
+    return { content, reasoning, toolCalls, finishReason: json.choices?.[0]?.finish_reason || '' }
   }
 
   const decoder = new TextDecoder()
   let buf = ''
   let content = ''
   let reasoning = ''
+  let finishReason = ''
   const toolCalls = []
   for (;;) {
     const { value, done } = await reader.read()
@@ -118,6 +119,7 @@ export async function chatStream(opts) {
           continue
         }
         const delta = json.choices?.[0]?.delta || {}
+        if (json.choices?.[0]?.finish_reason) finishReason = json.choices[0].finish_reason
         const rText = delta.reasoning || delta.reasoning_content || ''
         if (rText) {
           reasoning += rText
@@ -143,7 +145,7 @@ export async function chatStream(opts) {
       }
     }
   }
-  return { content, reasoning, toolCalls: toolCalls.filter((t) => t && t.name) }
+  return { content, reasoning, finishReason, toolCalls: toolCalls.filter((t) => t && t.name) }
 }
 
 /** 非流式快速请求，用于测试连通性 */

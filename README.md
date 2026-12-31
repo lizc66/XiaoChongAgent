@@ -63,13 +63,13 @@ npm start          # node server.mjs，默认 http://127.0.0.1:3002
 
 ```bash
 npm run dev                       # e2e 依赖 dev server（127.0.0.1:5180）
-node e2e-composer-features.mjs    # 输入区/模型切换/系统提示词跟随（24 项断言）
-node e2e-voice-stt.mjs            # 语音转写链路
-node e2e-image-gen.mjs            # 文生图工具链路
-node e2e-highlights.mjs           # 回滚/自定义工具/定时/发布 四大亮点（21 项断言）
-node e2e-stream-code.mjs          # 流式代码卡片
-node e2e-flow-templates.mjs       # 操作流模板
-node e2e-entry-scroll.mjs / e2e-fail-group.mjs / e2e-image-preview.mjs
+node test/e2e-composer-features.mjs    # 输入区/模型切换/系统提示词跟随（24 项断言）
+node test/e2e-voice-stt.mjs            # 语音转写链路
+node test/e2e-image-gen.mjs            # 文生图工具链路
+node test/e2e-highlights.mjs           # 回滚/自定义工具/定时/发布 四大亮点（21 项断言）
+node test/e2e-stream-code.mjs          # 流式代码卡片
+node test/e2e-flow-templates.mjs       # 操作流模板
+node test/e2e-entry-scroll.mjs / test/e2e-fail-group.mjs / test/e2e-image-preview.mjs
 ```
 
 e2e 基于 Playwright（本机 chromium），拦截 `/proxy` 模拟模型响应，无需真实 API Key。

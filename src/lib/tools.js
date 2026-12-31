@@ -24,25 +24,65 @@ function writeNotes(n) {
   localStorage.setItem(NOTES_KEY, JSON.stringify(n))
 }
 
-// 粗提取 HTML 正文为纯文本，方便模型阅读
+// 粗提取 HTML 正文为纯文本，方便模型阅读：优先取 <main>/<article> 主内容，剔除导航/页脚/脚本等噪音，
+// 保留 <title> 作为首行（便于模型和来源卡片识别页面主题），并解码数字/命名实体
+function decodeHtmlEntities(s) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', hellip: '…', mdash: '—', ndash: '–', middot: '·' }
+  return String(s || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)) } catch { return '' } })
+    .replace(/&#(\d+);/g, (_, n) => { try { return String.fromCodePoint(parseInt(n, 10)) } catch { return '' } })
+    .replace(/&([a-z]+);/gi, (all, k) => (named[k.toLowerCase()] !== undefined ? named[k.toLowerCase()] : all))
+}
 function htmlToText(html) {
-  if (!/<[a-z][\s\S]*>/i.test(html)) return String(html || '').trim()
-  return String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+  const raw = String(html || '')
+  if (!/<[a-z][\s\S]*>/i.test(raw)) return decodeHtmlEntities(raw).trim()
+  // 标题：<title> 或 og:title
+  let title = ''
+  const tm = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || raw.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
+  if (tm) title = decodeHtmlEntities(tm[1].replace(/\s+/g, ' ').trim())
+  // 主内容容器：有 main/article 时只取它（去掉页眉页脚/侧栏/导航）
+  const mainM = raw.match(/<(article|main)[\s>][\s\S]*<\/\1>/i)
+  let s = mainM ? mainM[0] : raw
+  s = s
     .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template|svg|canvas|iframe|nav|footer|header|aside|form|select|button|dialog)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|main|blockquote|pre|table|dt|dd)>/gi, '\n')
+    .replace(/<(td|th)\b[^>]*>/gi, ' ')
+    .replace(/<li\b[^>]*>/gi, '• ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n\s*\n\s*/g, '\n')
-    .trim()
+  s = decodeHtmlEntities(s)
+  s = s.replace(/[ \t\u00a0]+/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').replace(/ *\n */g, '\n').trim()
+  if (title && !s.startsWith(title)) s = title + '\n' + s
+  return s
+}
+
+// 网页抓取缓存：同一 URL 短时间重复抓取直接命中（搜索→精读常重复访问），减少外网请求与被限流
+const FETCH_CACHE = new Map() // url -> { text, ts }
+const FETCH_CACHE_TTL = 5 * 60 * 1000
+const FETCH_CACHE_MAX = 60
+function cacheGet(url) {
+  const hit = FETCH_CACHE.get(url)
+  if (!hit) return ''
+  if (Date.now() - hit.ts > FETCH_CACHE_TTL) {
+    FETCH_CACHE.delete(url)
+    return ''
+  }
+  return hit.text
+}
+function cacheSet(url, text) {
+  if (FETCH_CACHE.size >= FETCH_CACHE_MAX) FETCH_CACHE.delete(FETCH_CACHE.keys().next().value)
+  FETCH_CACHE.set(url, { text, ts: Date.now() })
+}
+/** 带超时的 fetch（避免单个站点挂起拖住整轮工具调用） */
+async function fetchWithTimeout(url, opts = {}, ms = 20000) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), ms)
+  try {
+    return await fetch(url, { ...opts, signal: ctl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // 行级差异统计：先裁掉公共前后缀（绝大多数修改只动中间一小段），再对中段做 LCS
@@ -95,6 +135,30 @@ async function decodeRes(res) {
   return new TextDecoder('utf-8').decode(buf)
 }
 
+/** 搜索 API：Tavily（POST /search，api_key 在 body） */
+async function searchTavily(q, n, apiKey) {
+  const res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent('https://api.tavily.com/search'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: apiKey, query: q, max_results: n, search_depth: 'basic' }),
+  }, 20000)
+  if (!res.ok) throw new Error('Tavily HTTP ' + res.status)
+  const json = await res.json()
+  return (json.results || []).map((r) => ({ title: r.title || '', url: r.url || '', snippet: String(r.content || '').slice(0, 200) })).filter((r) => r.url)
+}
+
+/** 搜索 API：Serper（POST google.serper.dev/search，X-API-KEY 请求头） */
+async function searchSerper(q, n, apiKey) {
+  const res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent('https://google.serper.dev/search'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-API-KEY': apiKey },
+    body: JSON.stringify({ q, num: n, hl: 'zh-cn' }),
+  }, 20000)
+  if (!res.ok) throw new Error('Serper HTTP ' + res.status)
+  const json = await res.json()
+  return (json.organic || []).map((r) => ({ title: r.title || '', url: r.link || '', snippet: String(r.snippet || '').slice(0, 200) })).filter((r) => r.url)
+}
+
 export const builtinTools = [
   {
     name: 'exec_command',
@@ -120,6 +184,7 @@ export const builtinTools = [
   },
   {
     name: 'list_dir',
+    parallel: true,
     description:
       '列出本机某个目录下的文件和子目录（含大小）。用户发来一个路径、说 cd 到某目录、或要求查看目录内容时，直接调用本工具，一轮完成。需要查看"目录下所有内容/包含子目录"时，传 depth 参数（2~3）一次性递归返回整棵目录树，严禁逐个子目录一轮一轮地反复调用。',
     parameters: {
@@ -165,6 +230,7 @@ export const builtinTools = [
   },
   {
     name: 'read_file',
+    parallel: true,
     description: '读取本机一个文本文件的内容（最大 2MB）',
     parameters: {
       type: 'object',
@@ -210,12 +276,14 @@ export const builtinTools = [
   },
   {
     name: 'get_current_time',
+    parallel: true,
     description: '获取用户本地的当前日期和时间',
     parameters: { type: 'object', properties: {} },
     run: async () => '当前时间：' + nowStr(),
   },
   {
     name: 'calculator',
+    parallel: true,
     description: '计算一个数学表达式，支持 + - * / ( ) % 和小数。仅做纯数学计算。',
     parameters: {
       type: 'object',
@@ -257,6 +325,7 @@ export const builtinTools = [
   },
   {
     name: 'note_list',
+    parallel: true,
     description: '列出所有本地笔记的标题和保存时间',
     parameters: { type: 'object', properties: {} },
     run: async () => {
@@ -267,6 +336,7 @@ export const builtinTools = [
   },
   {
     name: 'note_read',
+    parallel: true,
     description: '读取指定标题的本地笔记内容',
     parameters: {
       type: 'object',
@@ -297,6 +367,7 @@ export const builtinTools = [
   },
   {
     name: 'web_search',
+    parallel: true,
     description: '联网搜索：把关键词提交给搜索引擎，返回结构化结果列表（编号/标题/链接/摘要）。查资料先用本工具搜索，再用 web_fetch 抓取 1~2 个最相关结果页细读。',
     parameters: {
       type: 'object',
@@ -310,6 +381,19 @@ export const builtinTools = [
       const q = String(query || '').trim()
       if (!q) throw new Error('query 不能为空')
       const n = Math.min(Math.max(Number(count) || 8, 3), 10)
+      // 设置页配置的搜索 API（Tavily / Serper）优先；未配置或调用失败时回退内置免费引擎
+      let searchCfg = {}
+      try { searchCfg = (JSON.parse(localStorage.getItem('ai-workbench-data-v2')) || {}).settings || {} } catch {}
+      if (searchCfg.searchProvider && searchCfg.searchProvider !== 'builtin' && searchCfg.searchApiKey) {
+        try {
+          const isTavily = searchCfg.searchProvider === 'tavily'
+          const items = (isTavily ? await searchTavily(q, n, searchCfg.searchApiKey) : await searchSerper(q, n, searchCfg.searchApiKey)).slice(0, n)
+          if (items.length) {
+            return `搜索引擎 ${isTavily ? 'Tavily' : 'Serper'}，「${q}」共 ${items.length} 条结果：\n` +
+              items.map((it, i) => `${i + 1}. ${it.title}\n   ${it.url}${it.snippet ? '\n   ' + it.snippet : ''}`).join('\n')
+          }
+        } catch { /* 搜索 API 失败时回退内置引擎 */ }
+      }
       const docOf = (html) => new DOMParser().parseFromString(html, 'text/html')
       // Bing：li.b_algo 里 h2>a 是标题链接，.b_caption p 是摘要
       const parseBing = (html) => {
@@ -349,8 +433,8 @@ export const builtinTools = [
       for (const eng of engines) {
         let html = ''
         try {
-          let res = await fetch('/proxy?target=' + encodeURIComponent(eng.url))
-          if (!res.ok) res = await fetch('/proxy?target=' + encodeURIComponent(eng.url) + '&ua=min')
+          let res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(eng.url), {}, 15000)
+          if (!res.ok) res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(eng.url) + '&ua=min', {}, 15000)
           if (!res.ok) continue
           html = await decodeRes(res)
         } catch { continue }
@@ -366,6 +450,7 @@ export const builtinTools = [
   },
   {
     name: 'web_fetch',
+    parallel: true,
     description: '抓取一个网页 URL 并返回正文文本（自动走本地代理绕过跨域限制；仅支持公开网页，不适用于需要登录的页面）',
     parameters: {
       type: 'object',
@@ -374,30 +459,42 @@ export const builtinTools = [
     },
     run: async ({ url }) => {
       if (!/^https?:\/\//.test(String(url || ''))) throw new Error('URL 必须以 http:// 或 https:// 开头')
+      const cached = cacheGet(url)
+      if (cached) return cached
       let text = ''
       let got = false
       // 第一跳：浏览器直连（能 CORS 过的站最快）
       try {
-        const res = await fetch(url)
+        const res = await fetchWithTimeout(url, {}, 15000)
         if (res.ok) { text = await decodeRes(res); got = true }
-      } catch { /* CORS 拦截，走代理 */ }
+      } catch { /* CORS 拦截或超时，走代理 */ }
       // 第二跳：本地代理（浏览器 UA）
       if (!got) {
-        let res = await fetch('/proxy?target=' + encodeURIComponent(url))
+        let res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(url), {}, 20000)
         // 第三跳：部分站点 WAF 见"浏览器 UA 但无 Cookie"就 403，换极简 UA 重试一次
         if (!res.ok && (res.status === 403 || res.status === 502)) {
-          res = await fetch('/proxy?target=' + encodeURIComponent(url) + '&ua=min')
+          res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(url) + '&ua=min', {}, 20000)
         }
         if (!res.ok) throw new Error('抓取失败，HTTP ' + res.status)
         text = await decodeRes(res)
       }
       text = htmlToText(text)
       if (!text) return '(页面无有效文本内容)'
-      return text.slice(0, 5000) + (text.length > 5000 ? '\n…(内容已截断)' : '')
+      // 超长截断：尽量在段落边界处收尾，不把一句话/一个代码块从中间切断
+      const LIMIT = 6000
+      let out = text
+      if (text.length > LIMIT) {
+        const cut = text.slice(0, LIMIT)
+        const nl = cut.lastIndexOf('\n')
+        out = (nl > LIMIT * 0.6 ? cut.slice(0, nl) : cut) + '\n…(内容已截断)'
+      }
+      cacheSet(url, out)
+      return out
     },
   },
   {
     name: 'generate_image',
+    parallel: true,
     description:
       'AI 文生图：根据文本描述生成一张图片，返回图片 URL。用户要求画图/生成图片/插画/海报/头像/logo/设计图等视觉内容时调用本工具。拿到 URL 后在回复中原样使用 ![生成图片](URL) 语法展示，并简单说明画面内容。',
     parameters: {
@@ -451,6 +548,7 @@ export const builtinTools = [
   },
   {
     name: 'uuid_generate',
+    parallel: true,
     description: '生成若干个随机 UUID',
     parameters: {
       type: 'object',
@@ -489,12 +587,12 @@ function buildHttpRunner(t) {
       if (i > 0 && line.slice(0, i).trim()) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim()
     }
     let res
-    if (method === 'GET') {
-      res = await fetch('/proxy?target=' + encodeURIComponent(fillUrl(t.url, args)), { headers })
+    if (method === 'GET' || method === 'DELETE' || method === 'HEAD') {
+      res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(fillUrl(t.url, args)), { method, headers }, 30000)
     } else {
       const body = fillTpl(t.body, args)
       if (body && !headers['Content-Type']) headers['Content-Type'] = 'application/json'
-      res = await fetch('/proxy?target=' + encodeURIComponent(fillUrl(t.url, args)), { method: 'POST', headers, body })
+      res = await fetchWithTimeout('/proxy?target=' + encodeURIComponent(fillUrl(t.url, args)), { method, headers, body }, 30000)
     }
     if (!res.ok) {
       const txt = await res.text().catch(() => '')
@@ -529,6 +627,8 @@ export function buildHttpTools(list) {
       }
       return {
         name: 'http_' + String(t.name).trim().replace(/\W+/g, '_'),
+        // GET/HEAD 无副作用，可与其他只读工具并行执行
+        parallel: /^(GET|HEAD)$/i.test(String(t.method || 'GET')),
         description:
           String(t.desc || t.name).trim() +
           (params.length ? '。参数：' + params.map((p) => p.name + (p.required ? '（必填）' : '')).join('、') : ''),

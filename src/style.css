@@ -4078,3 +4078,21 @@ input.preset-key {
 .sched-last.err {
   color: var(--danger);
 }
+
+/* ---------- MCP 服务器 / 工具调用统计 ---------- */
+.mcp-row { padding: 8px 0; border-bottom: 1px dashed #e3e6f0; }
+.mcp-row:last-of-type { border-bottom: none; }
+.mcp-row .cmd-row { display: flex; align-items: center; gap: 8px; }
+.mcp-row .cmd-cmd { flex: 0 0 150px; }
+.mcp-row .cmd-tpl { flex: 1; }
+.mcp-status { margin-top: 4px; }
+.mcp-ok { color: #16a34a; }
+.mcp-err { color: #dc2626; }
+.metrics-wrap { overflow-x: auto; margin-bottom: 8px; }
+.metrics-summary { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+.metrics-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.metrics-table th, .metrics-table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #eef0f5; }
+.metrics-table th { color: var(--text2); font-weight: 500; font-size: 12px; }
+
+/* 思考时间线阶段小标题（问题定义/信息盘点/方案推演/风险与自检/结论） */
+.think-line.stage { font-weight: 600; color: var(--text1, #1f2430); margin-top: 4px; }

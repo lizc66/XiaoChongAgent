@@ -4,10 +4,134 @@
 import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
+import dns from 'node:dns/promises'
+import net from 'node:net'
 import { exec as childExec } from 'node:child_process'
 import fs from 'node:fs'
 import nodePath from 'node:path'
 import iconv from 'iconv-lite'
+
+/** SSRF 防护：判断 IP 是否属于内网/回环/链路本地/保留地址（代理不得访问这些目标） */
+function isPrivateAddress(ip) {
+  const family = net.isIP(ip)
+  if (family === 4) {
+    const p = ip.split('.').map(Number)
+    const [a, b] = p
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true
+    if (a === 100 && b >= 64 && b <= 127) return true // CGNAT 100.64/10
+    if (a === 169 && b === 254) return true // 链路本地
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2)) return true
+    if (a === 198 && (b === 18 || b === 19)) return true
+    if (a === 198 && b === 51 && p[2] === 100) return true
+    if (a === 203 && b === 0 && p[2] === 113) return true
+    return false
+  }
+  if (family === 6) {
+    const s = ip.toLowerCase()
+    if (s === '::' || s === '::1') return true
+    if (s.startsWith('::ffff:')) return isPrivateAddress(s.slice(7)) // IPv4 映射
+    if (s.startsWith('fc') || s.startsWith('fd')) return true // 唯一本地 fc00::/7
+    if (/^fe[89ab]/.test(s)) return true // 链路本地 fe80::/10
+    if (s.startsWith('ff')) return true // 组播
+    if (s.startsWith('2001:db8')) return true // 文档
+    return false
+  }
+  return true // 非法地址按私有处理
+}
+
+/** 解析目标主机并校验：域名解析出的所有地址都不能是私有地址（防 DNS 指向内网 / 直接写内网 IP） */
+async function assertPublicTarget(t) {
+  const host = t.hostname.replace(/^\[|\]$/g, '')
+  if (!host) throw new Error('目标地址缺少主机名')
+  if (host === 'localhost' || host.endsWith('.localhost')) throw new Error('禁止代理访问本机地址')
+  if (net.isIP(host)) {
+    if (isPrivateAddress(host)) throw new Error('禁止代理访问内网/回环地址：' + host)
+    return
+  }
+  let addrs = []
+  try {
+    addrs = await dns.lookup(host, { all: true })
+  } catch (e) {
+    throw new Error('域名解析失败：' + host)
+  }
+  if (!addrs.length) throw new Error('域名解析失败：' + host)
+  for (const a of addrs) {
+    if (isPrivateAddress(a.address)) throw new Error('目标域名解析到内网/回环地址，已拦截：' + host)
+  }
+}
+
+// ---------- exec_command 命令安全策略 ----------
+// 默认黑名单拦截破坏性命令；可在项目根目录放 exec-policy.json 覆盖（{ mode:'blocklist'|'allowlist', blocklist:[正则...], allowlist:[命令名...] }），
+// 也可用环境变量 XIAOCHONG_EXEC_POLICY 传 JSON。allowlist 模式下每条命令（按 && / || / & / ; / | 分段）的首个命令名必须在白名单里。
+const DEFAULT_EXEC_POLICY = {
+  mode: 'blocklist',
+  allowlist: ['dir', 'type', 'echo', 'cd', 'mkdir', 'copy', 'move', 'ren', 'del', 'findstr', 'where', 'git', 'npm', 'npx', 'node', 'python', 'python3', 'pip', 'set', 'chcp'],
+  blocklist: [
+    '\\bformat\\s+[a-z]:',
+    '\\bdiskpart\\b',
+    '\\bshutdown\\b',
+    '\\brestart-computer\\b',
+    '\\bmkfs\\b',
+    '\\breg\\s+delete\\s+(hklm|hkcu)\\b',
+    '\\bbcdedit\\b',
+    '\\bvssadmin\\s+delete\\b',
+    '\\bcipher\\s+/w\\b',
+    '\\btaskkill\\b[^&|]*/f',
+    '\\b(del|rd|rmdir)\\s+[^&|]*\\/s\\s+\\/q\\s+[a-z]:\\\\?(\\s|$)',
+    '\\brm\\s+-[a-z]*r[a-z]*\\s+\\/(\\s|$)',
+    '\\bicacls\\b[^&|]*/deny\\b',
+  ],
+}
+
+function loadExecPolicy() {
+  let p = { ...DEFAULT_EXEC_POLICY, allowlist: [...DEFAULT_EXEC_POLICY.allowlist], blocklist: [...DEFAULT_EXEC_POLICY.blocklist] }
+  try {
+    const file = nodePath.join(process.cwd(), 'exec-policy.json')
+    if (fs.existsSync(file)) {
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (j && typeof j === 'object') {
+        if (j.mode === 'allowlist' || j.mode === 'blocklist') p.mode = j.mode
+        if (Array.isArray(j.allowlist)) p.allowlist = j.allowlist.map(String)
+        if (Array.isArray(j.blocklist)) p.blocklist = j.blocklist.map(String)
+      }
+    }
+    if (process.env.XIAOCHONG_EXEC_POLICY) {
+      const j = JSON.parse(process.env.XIAOCHONG_EXEC_POLICY)
+      if (j && typeof j === 'object') {
+        if (j.mode === 'allowlist' || j.mode === 'blocklist') p.mode = j.mode
+        if (Array.isArray(j.allowlist)) p.allowlist = j.allowlist.map(String)
+        if (Array.isArray(j.blocklist)) p.blocklist = j.blocklist.map(String)
+      }
+    }
+  } catch {}
+  return p
+}
+
+/** 返回拦截原因；空串表示放行 */
+function checkExecPolicy(command) {
+  const cmd = String(command || '')
+  const p = loadExecPolicy()
+  for (const re of p.blocklist) {
+    try {
+      if (new RegExp(re, 'i').test(cmd)) {
+        return '命令命中安全黑名单（' + re + '），已被拦截。如确需执行，请在项目根目录配置 exec-policy.json 调整策略。'
+      }
+    } catch {}
+  }
+  if (p.mode === 'allowlist') {
+    const segs = cmd.split(/&&|\|\||[&;|\n]/).map((s) => s.trim()).filter(Boolean)
+    const allow = new Set(p.allowlist.map((x) => x.toLowerCase()))
+    for (const seg of segs) {
+      const first = seg.split(/\s+/)[0].replace(/^["']|["']$/g, '').toLowerCase()
+      if (!allow.has(first)) {
+        return '命令「' + first + '」不在 exec 白名单内（当前策略 mode=allowlist）。可在项目根目录 exec-policy.json 中把该命令加入 allowlist。'
+      }
+    }
+  }
+  return ''
+}
 
 /** 是否来自本机回环地址（/local/exec、/local/fs 是高权限接口，只允许本机调用） */
 function isLocalReq(req) {
@@ -89,12 +213,17 @@ export function handleProxy(req, res, url) {
   req.on('end', () => {
     const body = Buffer.concat(chunks)
     // ua=min：部分站点 WAF 见"浏览器 UA 但无 Cookie"就发 403 挑战页，换成极简 UA 反而放行
-    forward(req.method, target, req.headers, body, res, 0, url.searchParams.get('ua') === 'min')
+    forward(req.method, target, req.headers, body, res, 0, url.searchParams.get('ua') === 'min').catch(() => {
+      if (!res.headersSent && !res.writableEnded) {
+        res.statusCode = 502
+        res.end('proxy error')
+      }
+    })
   })
   return true
 }
 
-function forward(method, target, origHeaders, body, res, depth, uaMin) {
+async function forward(method, target, origHeaders, body, res, depth, uaMin) {
   let t
   try {
     t = new URL(target)
@@ -103,15 +232,31 @@ function forward(method, target, origHeaders, body, res, depth, uaMin) {
     res.end('invalid target url')
     return
   }
+  if (!/^https?:$/.test(t.protocol)) {
+    res.statusCode = 400
+    res.end('only http/https supported')
+    return
+  }
   if (depth > 5) {
     res.statusCode = 508
     res.end('too many redirects')
+    return
+  }
+  // SSRF 防护：每一跳（含重定向目标）都校验，禁止访问本机/内网/保留地址
+  try {
+    await assertPublicTarget(t)
+  } catch (e) {
+    if (!res.headersSent && !res.writableEnded) {
+      res.statusCode = 403
+      res.end('proxy blocked: ' + e.message)
+    }
     return
   }
   const mod = t.protocol === 'https:' ? https : http
   const headers = { ...origHeaders, host: t.host }
   delete headers.origin
   delete headers.referer
+  delete headers['accept-encoding'] // 避免上游返回压缩体前端无法解压（fetch 会自动解，但流式转发更稳妥）
   // 清掉发给 localhost 的语义头（sec-fetch-* 暴露自动化特征、语义对目标站错乱），
   // 补上中文偏好，让目标站把它当普通浏览器访问，降低 502/403 概率
   for (const h of Object.keys(headers)) {
@@ -134,7 +279,17 @@ function forward(method, target, origHeaders, body, res, depth, uaMin) {
       // 服务端跟随重定向
       if ([301, 302, 303, 307, 308].includes(status) && pres.headers.location) {
         pres.resume() // 丢弃当前响应体
-        const loc = new URL(pres.headers.location, t).toString()
+        let loc
+        try {
+          loc = new URL(pres.headers.location, t).toString()
+        } catch {
+          pres.destroy()
+          if (!res.headersSent) {
+            res.statusCode = 502
+            res.end('bad redirect location')
+          }
+          return
+        }
         let nextMethod = method
         let nextBody = body
         if (status === 303 || (status === 301 && method === 'POST') || (status === 302 && method === 'POST')) {
@@ -155,11 +310,28 @@ function forward(method, target, origHeaders, body, res, depth, uaMin) {
       // 上游的 X-Frame-Options / CSP 会阻止嵌入，本地预览场景直接剥掉
       delete h['x-frame-options']
       delete h['content-security-policy']
+      delete h['content-length'] // 可能因大小限制被截断，避免长度声明与实际不符
       h['access-control-allow-origin'] = '*'
       res.writeHead(status, h)
+      // 响应体大小上限：SSE 流式响应不限制（对话模型需要长连接）；其余响应超过上限直接中断
+      const isStream = /text\/event-stream/i.test(String(pres.headers['content-type'] || ''))
+      if (!isStream) {
+        let bytes = 0
+        pres.on('data', (chunk) => {
+          bytes += chunk.length
+          if (bytes > MAX_PROXY_BYTES) {
+            pres.destroy()
+            if (!res.writableEnded) {
+              res.destroy(new Error('响应体超过大小上限'))
+            }
+          }
+        })
+      }
       pres.pipe(res) // 流式转发
     }
   )
+  // 上游空闲超时：长时间无数据（含连接挂起）则中断，避免请求永久占用连接
+  preq.setTimeout(UPSTREAM_IDLE_TIMEOUT, () => preq.destroy(new Error('上游响应超时（' + UPSTREAM_IDLE_TIMEOUT / 1000 + 's）')))
   preq.on('error', (e) => {
     if (res.writableEnded) return
     if (!res.headersSent) {
@@ -176,6 +348,9 @@ function forward(method, target, origHeaders, body, res, depth, uaMin) {
   if (body && body.length) preq.write(body)
   preq.end()
 }
+
+const UPSTREAM_IDLE_TIMEOUT = 90 * 1000 // 上游空闲超时（毫秒）
+const MAX_PROXY_BYTES = 50 * 1024 * 1024 // 非流式响应体上限 50MB
 
 // 预览接口支持的文件类型（按扩展名映射 Content-Type，相对路径的 css/js/图片也能加载）
 export const PREVIEW_TYPES = {
@@ -286,6 +461,11 @@ export async function handleLocalApi(req, res, url) {
     if (url.pathname === '/local/exec') {
       const { command, cwd } = data
       if (!command) return json({ error: 'missing command' })
+      const blocked = checkExecPolicy(command)
+      if (blocked) {
+        json({ error: blocked })
+        return true
+      }
       childExec(
         // 先切到 UTF-8 代码页，绝大多数命令（dir/type 等）输出即为 UTF-8
         'chcp 65001 >nul & ' + command,

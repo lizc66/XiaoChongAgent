@@ -189,6 +189,9 @@
                 <select class="input" v-model="tool.method">
                   <option>GET</option>
                   <option>POST</option>
+                  <option>PUT</option>
+                  <option>PATCH</option>
+                  <option>DELETE</option>
                 </select>
               </div>
             </div>
@@ -208,7 +211,7 @@
               <label>请求头（每行：Key: Value，可留空）</label>
               <textarea class="textarea" rows="2" v-model="tool.headers" placeholder="Authorization: Bearer sk-..." spellcheck="false"></textarea>
             </div>
-            <div class="set-field" v-if="(tool.method || 'GET') === 'POST'">
+            <div class="set-field" v-if="!['GET', 'HEAD', 'DELETE'].includes(tool.method || 'GET')">
               <label>请求体模板（JSON 字符串值需自带引号）</label>
               <textarea class="textarea" rows="3" v-model="tool.body" placeholder='{"city": "{{city}}"}' spellcheck="false"></textarea>
             </div>
@@ -299,6 +302,109 @@
         </div>
       </section>
 
+      <!-- 联网搜索服务 -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>联网搜索服务</strong>
+            <span>web_search 工具的搜索源；内置引擎免费但易受反爬影响，配置 API 更稳定</span>
+          </div>
+        </div>
+        <div class="set-field">
+          <label>搜索服务</label>
+          <select class="input" v-model="state.settings.searchProvider">
+            <option value="builtin">内置免费（Bing / DuckDuckGo 网页抓取）</option>
+            <option value="tavily">Tavily API</option>
+            <option value="serper">Serper API（Google 结果）</option>
+          </select>
+        </div>
+        <div class="set-field last">
+          <label>搜索 API Key <em>内置引擎无需填写</em></label>
+          <div class="key-wrap">
+            <input class="input mono" :type="showSearchKey ? 'text' : 'password'" v-model="state.settings.searchApiKey" placeholder="tvly-... / serper key" spellcheck="false" />
+            <button class="key-eye" type="button" :title="showSearchKey ? '隐藏' : '显示'" @click="showSearchKey = !showSearchKey">
+              <svg v-if="!showSearchKey" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </div>
+          <div class="set-hint">请求经本地 /proxy 转发；API 调用失败时自动回退内置引擎。</div>
+        </div>
+      </section>
+
+      <!-- MCP 服务器 -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>MCP 服务器</strong>
+            <span>接入 Model Context Protocol 服务器（Streamable HTTP），连接后其工具自动注册为 Agent 可调用工具</span>
+          </div>
+        </div>
+        <div v-for="(s, i) in state.settings.mcpServers" :key="i" class="mcp-row">
+          <div class="cmd-row">
+            <span class="switch" :class="{ on: s.enabled }" :title="s.enabled ? '点击停用' : '点击启用'" @click="s.enabled = !s.enabled"></span>
+            <input class="input mono cmd-cmd" v-model="s.name" placeholder="名称，如 filesystem" spellcheck="false" />
+            <input class="input mono cmd-tpl" v-model="s.url" placeholder="https://example.com/mcp" spellcheck="false" />
+            <button class="cmd-del" type="button" title="重新连接" @click="refreshServer(s)">↻</button>
+            <button class="cmd-del" type="button" title="删除该服务器" @click="state.settings.mcpServers.splice(i, 1)">✕</button>
+          </div>
+          <div class="set-hint mcp-status">
+            <template v-if="!s.enabled">未启用</template>
+            <template v-else-if="mcpState.servers[s.url] && mcpState.servers[s.url].status === 'loading'">连接中…</template>
+            <template v-else-if="mcpState.servers[s.url] && mcpState.servers[s.url].status === 'ready'">已连接，发现 {{ mcpState.servers[s.url].tools.length }} 个工具</template>
+            <template v-else-if="mcpState.servers[s.url] && mcpState.servers[s.url].status === 'error'">
+              <span class="mcp-err">连接失败：{{ mcpState.servers[s.url].error }}</span>
+            </template>
+            <template v-else>等待连接</template>
+          </div>
+        </div>
+        <div v-if="!state.settings.mcpServers.length" class="set-hint">还没有 MCP 服务器。添加后填好 URL 并启用即可自动连接。</div>
+        <div style="display: flex; gap: 8px; margin-top: 8px">
+          <button class="btn btn-sm cmd-add" type="button" @click="addMcpServer">＋ 添加服务器</button>
+          <button v-if="state.settings.mcpServers.length" class="btn btn-sm" type="button" @click="refreshAllMcp">全部重连</button>
+        </div>
+      </section>
+
+      <!-- 工具调用统计 -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="4" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="20" y1="20" x2="20" y2="14"/></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>工具调用统计</strong>
+            <span>按工具统计调用次数、成功率与平均耗时（本地记录，可随时重置）</span>
+          </div>
+        </div>
+        <div v-if="metricsSummary().calls" class="metrics-wrap">
+          <div class="metrics-summary">
+            共 {{ metricsSummary().calls }} 次调用 · 成功 {{ metricsSummary().ok }} · 失败 {{ metricsSummary().fail }} · 平均 {{ (metricsSummary().avgMs / 1000).toFixed(2) }}s
+          </div>
+          <table class="metrics-table">
+            <thead>
+              <tr><th>工具</th><th>调用</th><th>成功</th><th>失败</th><th>平均耗时</th><th>最长</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in metricsRows" :key="row.name">
+                <td class="mono">{{ row.name }}</td>
+                <td>{{ row.calls }}</td>
+                <td class="mcp-ok">{{ row.ok }}</td>
+                <td :class="{ 'mcp-err': row.fail > 0 }">{{ row.fail }}</td>
+                <td>{{ row.avg }}</td>
+                <td>{{ row.max }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="set-hint">暂无工具调用记录，去对话里使用工具后这里会出现统计数据。</div>
+        <button class="btn btn-sm cmd-add" type="button" :disabled="!metricsSummary().calls" @click="resetMetrics">重置统计</button>
+      </section>
+
       <!-- 操作与状态 -->
       <div class="settings-actions">
         <button class="btn btn-primary" @click="saved = true; setTimeout(() => saved = false, 1500)">
@@ -325,9 +431,11 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { state } from '../store/app.js'
 import { chatOnce, normalizeBase } from '../lib/llm.js'
+import { mcpState, refreshMcpServer, syncMcpServers } from '../lib/mcp.js'
+import { metrics, resetMetrics, metricsSummary } from '../lib/metrics.js'
 
 const testing = ref(false)
 const result = ref(null)
@@ -335,6 +443,38 @@ const saved = ref(false)
 const showKey = ref(false)
 const showSttKey = ref(false)
 const showImgKey = ref(false)
+const showSearchKey = ref(false)
+
+// 工具调用统计行：按调用次数降序
+const metricsRows = computed(() =>
+  Object.entries(metrics)
+    .map(([name, e]) => ({
+      name,
+      calls: e.calls || 0,
+      ok: e.ok || 0,
+      fail: e.fail || 0,
+      avg: e.calls ? (e.totalMs / e.calls / 1000).toFixed(2) + 's' : '-',
+      max: ((e.maxMs || 0) / 1000).toFixed(2) + 's',
+    }))
+    .sort((a, b) => b.calls - a.calls)
+)
+
+function addMcpServer() {
+  state.settings.mcpServers.push({ name: '', url: '', headers: '', enabled: true })
+}
+// 设置页修改 MCP 配置（启用/停用/URL 变化）时自动重连
+watch(
+  () => JSON.stringify(state.settings.mcpServers || []),
+  () => syncMcpServers(state.settings.mcpServers),
+  { immediate: true }
+)
+function refreshServer(s) {
+  if (s && s.url) refreshMcpServer(s)
+}
+function refreshAllMcp() {
+  for (const s of state.settings.mcpServers || []) if (s && s.url) refreshMcpServer(s)
+  syncMcpServers(state.settings.mcpServers)
+}
 
 const providers = [
   { name: 'OpenAI', url: 'https://api.openai.com/v1' },

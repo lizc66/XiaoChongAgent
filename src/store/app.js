@@ -8,7 +8,7 @@ const KEY = 'ai-workbench-data-v2'
 // 默认预配置：商汤 SenseNova（走本地代理绕过 CORS）
 const DEFAULT_SETTINGS = {
   baseUrl: '/proxy?target=https://token.sensenova.cn/v1',
-  apiKey: 'sk-IMR3CkTJkm4tKHf4rx6CtBYZEbiLeD55',
+  apiKey: '', // 请在「设置」页填写自己的 API Key（不要写进源码）
   model: 'sensenova-6.9-flash',
   temperature: 0.7,
   enableTools: true,
@@ -36,6 +36,9 @@ const DEFAULT_SETTINGS = {
   imgApiKey: '', // 图像生成 API Key（留空复用上方对话模型的 Key）
   imgModel: 'sensenova-u1.6-lite', // 图像生成模型：商汤日日新文生图
   httpTools: [], // 自定义 HTTP 工具：[{ name, desc, method, url, params, headers, body }]，设置页增删，动态注册为 Agent 工具
+  searchProvider: 'builtin', // 联网搜索服务：builtin（Bing/DuckDuckGo 免费抓取）| tavily | serper
+  searchApiKey: '', // 搜索 API Key（Tavily / Serper 需要；内置免费引擎留空即可）
+  mcpServers: [], // MCP 服务器：[{ name, url, headers, enabled }]，连接后其工具自动注册为 Agent 工具
 }
 
 function initial() {

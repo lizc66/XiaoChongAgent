@@ -68,7 +68,7 @@
                       <!-- 思考段落（轮次分隔标签已按需求移除：不展示第几轮，只看步骤流） -->
                       <div v-if="it.type === 'think'" class="tl-node">
                         <span class="tl-dot think" :class="{ live: it.live }">…</span>
-                        <div :class="['tl-think', { live: it.live }]"><div v-for="(ln, li) in thinkLines(it.text)" :key="li" :class="['think-line', { key: ln && THINK_KEY_RE.test(ln) }]">{{ ln }}</div></div>
+                        <div :class="['tl-think', { live: it.live }]"><div v-for="(ln, li) in thinkLines(it.text)" :key="li" :class="['think-line', { key: ln && THINK_KEY_RE.test(ln), stage: ln && THINK_STAGE_RE.test(ln) }]">{{ ln }}</div></div>
                       </div>
                       <!-- 工具步骤：完成变绿勾，进行中转圈，异常红/黄 -->
                       <div v-else :class="['tl-node', 'tl-tool', it.status]">
@@ -112,15 +112,15 @@
 
               <!-- 任务执行进度：仅无时间线块的消息使用（有时间线时进度条已并入轨道节点） -->
               <div v-if="!thinkFlowOf(m) && m.id === streamingId && streaming && m.toolRound" class="flow-progress">
-                <div class="flow-progress-bar"><i :style="{ width: Math.min((m.toolRound / 8) * 100, 100) + '%' }"></i></div>
-                <span class="flow-progress-text">执行任务 · 第 {{ m.toolRound }}/8 轮</span>
+                <div class="flow-progress-bar"><i :style="{ width: Math.min((m.toolRound || 1) * 12, 96) + '%' }"></i></div>
+                <span class="flow-progress-text">执行任务 · 第 {{ m.toolRound }} 轮</span>
               </div>
 
               <!-- 工具轮之间的过程性旁白：折叠归档，最终回答只显示结论 -->
               <details v-if="m.intermediate && m.intermediate.length" class="narrations">
                 <summary>
                   🗂 过程记录（{{ m.intermediate.length }} 条）
-                  <span v-if="m.id === streamingId && m.toolRound" class="narration-round"> · 工具执行中 第 {{ m.toolRound }}/8 轮</span>
+                  <span v-if="m.id === streamingId && m.toolRound" class="narration-round"> · 工具执行中 第 {{ m.toolRound }} 轮</span>
                 </summary>
                 <div v-for="(t, i) in m.intermediate" :key="i" class="narration-item">{{ t }}</div>
               </details>
@@ -398,7 +398,6 @@
                     <option v-for="m in modelPresets" :key="m" :value="m" />
                   </datalist>
                   <div class="model-pop-hint">仅对之后发送的消息生效；Enter 或点击列表项确认。</div>
-                  <button class="pop-item" :class="{ cur: !modelOverride }" @click="applyModelValue(null)"><span>↺</span> 跟随设置页默认 <i v-if="!modelOverride" class="cur-mark">✓</i></button>
                   <button
                     v-for="m in modelPresets"
                     :key="m.model"
@@ -563,6 +562,8 @@ import { renderMarkdown, stripDsml } from '../lib/md.js'
 import { uid } from '../lib/storage.js'
 import { toast, confirmDialog } from '../lib/dialog.js'
 import { startRecording, transcribe } from '../lib/stt.js'
+import { recordTool } from '../lib/metrics.js'
+import { buildMcpTools, syncMcpServers } from '../lib/mcp.js'
 
 const draft = ref('')
 const taEl = ref(null)
@@ -1227,6 +1228,13 @@ const fbLines = computed(() => (fbContent.value && !fbContent.value.startsWith('
 const enabledSkills = computed(() => state.skills.filter((s) => s.enabled))
 // 自定义 HTTP 工具（设置页配置）：动态并入工具列表，请求经 /proxy 转发
 const httpTools = computed(() => buildHttpTools(state.settings.httpTools))
+// MCP 服务器工具：设置页配置的 MCP 服务器连接成功后自动注册为 Agent 工具
+const mcpTools = computed(() => buildMcpTools(state.settings.mcpServers))
+watch(
+  () => JSON.stringify(state.settings.mcpServers || []),
+  () => syncMcpServers(state.settings.mcpServers),
+  { immediate: true }
+)
 // 尚未吐出任何字时显示"正在思考"
 const waiting = computed(() => {
   if (!streaming.value || !conv.value) return false
@@ -1520,6 +1528,8 @@ function systemPrompt(conv, actualModel) {
   sys += `\n当前时间：${nowStr}（用户本机时区，随每轮请求刷新）。已提供当前时间，除非需要秒级精度或跨时区换算，不要调用时间类工具。`
   // 语言要求：思考过程与回答统一用简体中文（推理模型默认常用英文内部思考，这里显式约束）
   sys += '\n请始终使用简体中文：无论思考过程还是最终回答都用简体中文，只有代码、命令、专有名词可保留英文。'
+  // 问题解决方法论（所有模式通用）：先想清楚再动手，避免凭直觉硬答
+  sys += '\n问题解决思路：\n- 先定性：先判断问题属于哪类（事实查询 / 分析推理 / 创作生成 / 代码调试 / 方案决策 / 操作执行），不同类型用不同策略，不要用同一种套路应对所有问题\n- 再拆解：把大问题拆成 2~5 个可验证的小问题，逐个击破；先解决关键路径上的不确定项（最影响结论的那个未知），不要平均用力\n- 多假设对比：重要判断至少考虑 2 种可能解释或方案，说明为什么选 A 不选 B；发现反例或更优解要主动推翻自己之前的判断\n- 闭环验证：给出结论前做一次自检——有没有遗漏的边界情况？证据够不够？如果结论错了最可能错在哪？能不能用工具或反例验证？\n- 信息不足时：能从对话/工具/文件里查到的就去查；查不到的明确说出假设，基于假设给出条件化答案，而不是含糊其辞或编造\n- 复杂任务先给结论再给依据（结论先行），简单问题直接回答不强行套模板；遇到用户前提有误时先纠正前提再回答'
   // 创造力与表达规范：压缩为短句清单（短句列表的遵守率高于长段落）
   sys += '\n表达规范：\n- 信息密度优先：不写空洞开场（"在当今快速发展的时代"），不用套话收尾（"希望对你有帮助""总而言之"）\n- 文案/命名/方案类先发散再收敛：给 2~3 个风格差异明显的方案（各一句话点出差异），再说明推荐哪个、为什么\n- 描述具体可感知：用数字、画面、例子，不用"很棒""高效"等抽象形容词\n- 小说/故事以画面和对话推进（show, don\'t tell），续写先沿用既有人设与文风\n- 长回答用 Markdown 结构（小标题/表格/列表）便于扫读；简单问题一句话答完，不强行装饰、不堆 emoji'
   // 温度联动：把用户的温度滑杆翻译成提示词里的创作尺度
@@ -1538,10 +1548,10 @@ function systemPrompt(conv, actualModel) {
   // 明确告知模型具备工具能力，避免模型产生"工具未启用/无法执行"的幻觉
   if (state.settings.enableTools) {
     sys += '\n你具备工具调用能力：exec_command 可在本机执行命令，list_dir/read_file/write_file 可操作本机文件，note_* 可读写笔记，web_search 可联网搜索，web_fetch 可抓取网页，generate_image 可文生图。当用户要求执行本机操作时，请直接调用相应工具完成，不要声称无法执行。'
-    sys += '\n工具使用纪律：\n- 尽量 3 轮工具内完成任务；核心操作完成即给最终结论，不反复验证、不重复相似命令、不主动开浏览器跑额外检查\n- 工具轮次之间不输出"我会…""我来给你做…"旁白，直接调用干活，全部完成后一次性给完整结论\n- 唯一例外：write_file 前先用一句话说明要写的文件与内容概要（这句话实时流式展示，作为生成期进度）\n- 数据获取（天气/汇率/价格/行情）优先抓结构化 JSON 接口（如 wttr.in/城市?format=j1 纯数据端点），HTML 页面只作兜底；一个来源失败就换下一家，不回头重试已失败的\n- 实时信息最多尝试 1~2 次工具，拿到合理数据立即回答并注明数据时间，存疑点在回答里说明即可，不反复换网站核实\n- 天气/时间/常识问答：没有合适工具能一次拿到答案时，直接说明局限并基于知识回答，不反复换工具试\n- 用户给路径/说 cd/要求看目录：直接 list_dir 一次完成；要求看全部内容用 depth=3 一次拿整棵目录树，不用 exec 拼 if exist/dir/echo 绕路\n- 同一工具连续 2 次失败或结果不可用，立即停止重试，基于已获得信息给最终回答\n- 过程性表述必须业务化：一句中文说清在做什么、结论是什么（如"已读取三章内容并核对衔接"）；严禁内部变量名（如 part4）、英文调试语句、协议标记；同类连续操作合并成一句，不逐条罗列'
+    sys += '\n工具使用纪律：\n- 以「把任务做完」为第一目标：工具轮数不设硬上限（30 轮仅作安全兜底），每一步都要有实质推进；核心操作完成即给最终结论，不反复验证、不重复相似命令、不主动开浏览器跑额外检查\n- 复杂任务（多文件/多步骤）动手前先用一两句话列出 2~5 步计划，每完成一步在后续回复里更新进度；全部完成后给出最终结论\n- 遇到阻碍（工具失败/信息不足）先换方法或调整参数，确实无法完成时如实说明已完成部分与阻塞原因，不要把"额度用完/无法继续"之类的自我叙述当答案\n- 工具轮次之间不输出"我会…""我来给你做…"旁白，直接调用干活，全部完成后一次性给完整结论\n- 唯一例外：write_file 前先用一句话说明要写的文件与内容概要（这句话实时流式展示，作为生成期进度）\n- 数据获取（天气/汇率/价格/行情）优先抓结构化 JSON 接口（如 wttr.in/城市?format=j1 纯数据端点），HTML 页面只作兜底；一个来源失败就换下一家，不回头重试已失败的\n- 实时信息最多尝试 1~2 次工具，拿到合理数据立即回答并注明数据时间，存疑点在回答里说明即可，不反复换网站核实\n- 天气/时间/常识问答：没有合适工具能一次拿到答案时，直接说明局限并基于知识回答，不反复换工具试\n- 用户给路径/说 cd/要求看目录：直接 list_dir 一次完成；要求看全部内容用 depth=3 一次拿整棵目录树，不用 exec 拼 if exist/dir/echo 绕路\n- 同一工具连续 2 次失败或结果不可用，立即换方法或基于已获得信息给最终回答\n- 过程性表述必须业务化：一句中文说清在做什么、结论是什么（如"已读取三章内容并核对衔接"）；严禁内部变量名（如 part4）、英文调试语句、协议标记；同类连续操作合并成一句，不逐条罗列'
     // 检索纪律：只在查资料场景注入（闲聊/写代码用不到，省 token 避免干扰）
     if (groups.has('search')) {
-      sys += '\n检索纪律（查资料）：\n- 先用 web_search 搜索关键词，得到标题/链接/摘要列表后，再用 web_fetch 抓 1~2 个最相关的具体内容页细读——不要凭记忆猜 URL 直接抓，也不要只引用搜索摘要就下结论\n- 综合 2~3 篇不同域名的内容页交叉验证，优先政府/机构官网、主流媒体、行业站点，百科只作背景；不允许整份回答只挂一个来源\n- 某站点抓取失败（如 502/403）就换其他域名，不在同一站点反复重试；搜索结果太弱就换个关键词再搜一次\n- 检索查证类允许用到 4~5 轮工具（此场景不受"3 轮内完成"限制），但每轮都要有明确目的，证据足够（能支撑结论且来源可靠）就停止检索；界面检索卡片展示的就是搜索关键词与实际抓取成功的页面列表'
+      sys += '\n检索纪律（查资料）：\n- 先用 web_search 搜索关键词，得到标题/链接/摘要列表后，再用 web_fetch 抓 1~2 个最相关的具体内容页细读——不要凭记忆猜 URL 直接抓，也不要只引用搜索摘要就下结论\n- 综合 2~3 篇不同域名的内容页交叉验证，优先政府/机构官网、主流媒体、行业站点，百科只作背景；不允许整份回答只挂一个来源\n- 某站点抓取失败（如 502/403）就换其他域名，不在同一站点反复重试；搜索结果太弱就换个关键词再搜一次\n- 检索查证类按需使用工具，每轮都要有明确目的，证据足够（能支撑结论且来源可靠）就停止检索；界面检索卡片展示的就是搜索关键词与实际抓取成功的页面列表'
     }
     // 文件输出规范：只在产出文件/网页场景注入
     if (groups.has('files') || groups.has('web')) {
@@ -1554,9 +1564,16 @@ function systemPrompt(conv, actualModel) {
       sys += '\n页面设计质量标准：\n- 必带 <meta name="viewport" content="width=device-width, initial-scale=1">；颜色/间距/圆角/阴影用 :root CSS 变量统一管理\n- 字体系统栈（system-ui, "PingFang SC", "Microsoft YaHei"）；间距守 8px 节奏；交互元素有 hover 过渡与 focus 状态\n- 桌面+移动双端适配（关键布局 @media 调整）；语义化标签（header/nav/main/section/footer）；表单配 label 与 placeholder；<title> 用中文写清用途\n- 写完自查：导航锚点全部可达、移动端无横向溢出、无 lorem ipsum 占位假文'
     }
   }
-  // 深度思考模式：思考过程会以时间线形式展示给用户，约束思考结构保证可读性
+  // 深度思考模式：思考过程会以时间线形式展示给用户，约束思考结构保证可读性与解决问题的质量
   if (state.settings.deepThink) {
-    sys += '\n深度思考模式已开启，你的思考过程会展示给用户看。请把思考组织为四段结构：需求理解（用户真正要什么、有无歧义与边界）→ 方案设计（怎么做、依据是什么）→ 风险与验证（哪里可能出错、怎么验证）→ 结论（下一步行动或最终答案方向）。四段必须全部写完才允许结束思考、开始输出正文——尤其不要写完方案设计就跳去作答，风险与验证再简短也不能省。思考开头不要复述用户的问题、不要用"用户问…"起头，直接从需求理解切入。思考文本精炼为主，每段一两句话，同一观点不重复展开，避免口语化流水账；需要调用工具时在"方案设计"里明确写出要调用的工具与顺序，实施步骤的具体展开留给正文，不要在思考里复述将要展示给用户的最终内容。'
+    sys +=
+      '\n深度思考模式已开启，你的思考过程会以时间线形式展示给用户。请严格按以下五步组织思考，每步都要写、每步一两句话，全部完成后再开始输出正文：\n' +
+      '① 问题定义：用户真正想要什么？把目标写成一句可检验的话（包含对象、范围、成功标准）；指出歧义、隐含前提和边界条件。\n' +
+      '② 信息盘点：已知什么、还缺什么、缺的能否用工具查到？明确列出需要用到的工具与调用顺序；不需要工具就直接说明"无需工具，基于已有信息推理"。\n' +
+      '③ 方案推演：给出 1~2 个可行思路并快速比较（代价/风险/适用性），说明为什么选当前方案；如果是调试类问题，先列出最可能的根因排序。\n' +
+      '④ 风险与自检：这个方案哪里可能出错？有哪些边界情况/反例？怎么验证（工具验证、逻辑检查、对用户确认）？发现更优思路要立刻修正前面的方案。\n' +
+      '⑤ 结论：用一句话定下下一步行动（调哪个工具 / 直接回答什么），然后结束思考进入正文。\n' +
+      '纪律：思考开头不要复述用户原问题、不要用"用户问…"起头，直接从问题定义切入；禁止口语化流水账、禁止同一观点重复展开；工具返回新信息后要回到 ②③ 重新评估而不是机械继续；不要把最终答案全文提前抄进思考，实施细节留给正文。'
   }
   // 能力介绍格式：被问"你能做什么"时按此格式输出
   sys += `
@@ -1682,7 +1699,8 @@ async function ensureCompaction(conv, signal) {
   }
 }
 
-function buildApiMessages(currentConv, excludeId, forceSummary, liveRounds, actualModel) {
+function buildApiMessages(currentConv, excludeId, opts, liveRounds, actualModel) {
+  const { finalRound = false, stallHint = '', plan = '', round = 0 } = opts || {}
   const msgs = []
   const sys = systemPrompt(currentConv, actualModel)
   if (sys) msgs.push({ role: 'system', content: sys })
@@ -1751,14 +1769,32 @@ function buildApiMessages(currentConv, excludeId, forceSummary, liveRounds, actu
       }
     }
   }
+  // 任务计划：首轮模型自己列出的步骤清单，后续每轮注入作进度参照（截短省 token）
+  if (plan && String(plan).trim()) {
+    msgs.push({
+      role: 'user',
+      content: '（这是你自己之前列出的任务计划，用于保持进度参照；已完成的步骤不要重复做，继续推进未完成的步骤）\n' + String(plan).slice(0, 800),
+    })
+  }
   // 本次回复内已完成的工具轮：当前消息 m 被 excludeId 排除，这里手动补回，
   // 模型才能"记得"前几轮调了什么工具、拿到了什么结果（否则只能靠幻觉瞎编）
   if (liveRounds && liveRounds.length) pushToolRounds(msgs, liveRounds, 'live', true)
-  // 强制总结轮：明确告知模型不能再调工具，必须基于已收集信息给出完整结论
-  if (forceSummary) {
+  // 进度提示：让模型自己评估是否已完成（完成即停止，不再靠轮数限制）
+  if (round > 0 && !finalRound) {
     msgs.push({
       role: 'user',
-      content: '（系统提示：工具调用次数已达上限，本轮不能再调用任何工具。请直接基于以上已获得的信息，给出最终、完整、可交付的回答，不要输出"继续执行"之类的过程性表述。）',
+      content: `（系统提示：已完成 ${round} 轮工具调用。请先评估当前任务是否已经完成：若已达成用户目标，直接输出面向用户的最终答案并停止调用工具；若未完成，继续执行下一步。不要描述你的思考过程或工具额度。）`,
+    })
+  }
+  // 停滞提示：检测到原地打转/连续失败时，要求模型换策略而不是硬停
+  if (stallHint) {
+    msgs.push({ role: 'user', content: '（系统提示：' + stallHint + '）' })
+  }
+  // 安全兜底轮：仅当轮数/耗时预算耗尽时触发，要求基于已有信息给出最终答复
+  if (finalRound) {
+    msgs.push({
+      role: 'user',
+      content: '（系统提示：已达到本轮安全上限，请直接基于以上已获得的信息，输出面向用户的最终答案；若任务尚未完全完成，说明已完成的部分、未完成的部分及原因。禁止描述工具额度、限制或你的思考过程，不要输出"继续执行"之类的过程性表述。）',
     })
   }
   return msgs
@@ -1824,50 +1860,69 @@ watch(
 
 // ---------- 建议追问（AI 根据上下文动态生成） ----------
 const suggestionMap = reactive({}) // 消息id -> 追问数组；null 表示生成中
-const FALLBACK_SUGGESTIONS = ['写一份 500 字的小说设定', '生成一段 100 字的文案', '讲解一下 Python 中的继承机制']
 const showSuggestions = computed(() => {
   if (!conv.value || streaming.value) return false
   const msgs = conv.value.messages
   const last = msgs[msgs.length - 1]
-  return !!last && last.role === 'assistant' && !last.error && Array.isArray(suggestionMap[last.id])
+  const arr = last && suggestionMap[last.id]
+  return !!last && last.role === 'assistant' && !last.error && Array.isArray(arr) && arr.length > 0
 })
 const suggestions = computed(() => {
   if (!conv.value) return []
   const msgs = conv.value.messages
   const last = msgs[msgs.length - 1]
   const arr = last && suggestionMap[last.id]
-  return Array.isArray(arr) ? arr : []
+  return Array.isArray(arr) && arr.length ? arr : []
 })
 
-/** 回答结束后后台静默生成追问建议：基于最近几条消息让模型产出 3 个贴合上下文的追问 */
-async function genSuggestions(msgId) {
-  const c = conv.value
+/** 回答结束后后台静默生成追问建议：基于当前对话让模型产出 3 个最贴合本轮内容的后续动作 */
+async function genSuggestions(m, c) {
+  const msgId = m.id
   if (!c || suggestionMap[msgId] !== undefined) return
   suggestionMap[msgId] = null // 生成中：chips 暂不显示
   try {
-    const recent = c.messages
+    const msgs = c.messages
+    const lastUser = [...msgs].reverse().find((x) => x.role === 'user')
+    const earlierUser = [...msgs].reverse().filter((x) => x.role === 'user').slice(1, 4).map((x) => userText(x).slice(0, 120))
+    const history = msgs
       .slice(-6)
-      .map((msg) => `${msg.role === 'user' ? '用户' : 'AI'}: ${stripDsml(msg.content || '(图片)').slice(0, 300)}`)
+      .map((msg) => `${msg.role === 'user' ? '用户' : 'AI'}: ${stripDsml(msg.content || '(图片/附件)').slice(0, 400)}`)
       .join('\n')
+    const lastReply = stripDsml(m.content || '').slice(0, 1200)
+    const ov = m.modelOverride
     const out = await chatStream({
-      baseUrl: state.settings.baseUrl,
-      apiKey: state.settings.apiKey,
-      model: state.settings.model,
+      baseUrl: (ov && ov.baseUrl) || state.settings.baseUrl,
+      apiKey: (ov && ov.apiKey) || state.settings.apiKey,
+      model: (ov && ov.model) || state.settings.model,
+      temperature: 0.6,
       messages: [
         {
           role: 'user',
           content:
-            '基于以下对话，给出 3 个用户接下来最可能想问的追问。要求：贴合对话上下文、具体不空泛，每条不超过 18 个字。只输出 JSON 数组（如 ["问题1","问题2","问题3"]），不要输出任何其他内容。\n\n对话内容：\n' +
-            recent,
+            '你是聊天输入框下方的"建议追问"生成器。请基于下面这段对话，预测用户看完 AI 最后一条回复后最可能做的下一步，给出 3 条可直接点击发送的话。\n' +
+            '要求：\n' +
+            '- 必须紧扣 AI 最后一条回复的具体内容（提到其中的日期、文件、方案、选项、待确认的问题等细节），像真人接话，不要空泛的"详细说说""还有其他吗"\n' +
+            '- 如果 AI 最后在向用户提问或请用户做选择，建议应是对这些问题的具体回答或选择\n' +
+            '- 如果 AI 完成了任务（写文件/写代码/查资料），建议应是基于该成果的自然下一步（预览、修改某处、补充某方面）\n' +
+            '- 不要重复用户之前已经问过的内容；每条不超过 18 个字，口语化，不加序号\n' +
+            '- 只输出 JSON 数组，如 ["问题1","问题2","问题3"]，不要任何其他内容\n\n' +
+            (c.title && c.title !== '新对话' ? `对话主题：${c.title}\n` : '') +
+            (earlierUser.length ? `用户之前问过（不要重复）：${earlierUser.join(' / ')}\n` : '') +
+            `最近对话：\n${history}\n\nAI 最后一条完整回复：\n${lastReply}` +
+            (lastUser ? `\n\n用户最后说的是：${userText(lastUser).slice(0, 200)}` : ''),
         },
       ],
     })
     const match = String(out.content || '').match(/\[[\s\S]*\]/)
     let arr = match ? JSON.parse(match[0]) : []
-    arr = arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3)
-    suggestionMap[msgId] = arr.length ? arr : FALLBACK_SUGGESTIONS
+    arr = arr
+      .filter((x) => typeof x === 'string' && x.trim())
+      .map((x) => x.trim().replace(/^["'“”]+|["'“”]+$/g, '').slice(0, 22))
+      .filter((x, i, a) => x && a.indexOf(x) === i)
+      .slice(0, 3)
+    suggestionMap[msgId] = arr
   } catch {
-    suggestionMap[msgId] = FALLBACK_SUGGESTIONS
+    suggestionMap[msgId] = [] // 生成失败不显示通用占位，避免与当前话题脱节
   }
 }
 function applySuggestion(text) {
@@ -1959,7 +2014,7 @@ async function startAssistantReply() {
     aborters.delete(convId)
     scrollBottom()
     // 回复结束后后台静默生成上下文相关的追问建议（不阻塞界面，失败回退默认）
-    if (!m.error && m.content) genSuggestions(m.id)
+    if (!m.error && m.content) genSuggestions(m, convObj)
     // 滚动摘要压缩改为后台执行：发送消息时不再同步等一次隐藏的 LLM 压缩调用
     // （此前它是发送前 await 的非流式请求，历史超 3 万字时用户要干等 10~60 秒"AI 正在思考"）。
     // 压缩结果服务下一轮请求；下一轮 startAssistantReply 开头会 await 本 job 收尾。
@@ -1975,24 +2030,33 @@ async function startAssistantReply() {
 
 async function runAgent(currentConv, m, signal) {
   const s = state.settings
-  // 工具调用最多 8 轮；达到上限后不再提供工具、强制模型基于已收集结果总结作答
-  const MAX_TOOL_ROUNDS = 8
+  // 以「任务完成」为终止条件：模型自己判断完成并给出最终答案；
+  // 轮数/耗时上限只作安全兜底（正常任务远不会碰到），不再按工具次数熔断。
+  const MAX_TOOL_ROUNDS = 30
+  const TOOL_TIME_BUDGET_MS = 5 * 60 * 1000
   // 中间旁白（模型在工具轮之间输出的过程性文字）收进过程记录，最终回答只留结论
   const narrations = []
-  // 熔断检测：模型连续用相同工具+相同参数原地打转（如反复 fetch 天气失败再试）时，
-  // 提前触发强制总结，不再空耗轮数
-  let lastCallKey = ''
-  const toolNameCount = {}
-  let stuck = false
-  let failStreak = 0
   // 本次回复内已完成的工具轮快照：注入后续每轮请求的上下文，并随消息持久化（跨轮记忆）
   const rounds = []
-  for (let round = 0; ; round++) {
-    const noMoreTools = round >= MAX_TOOL_ROUNDS || stuck
-    // 打字机缓冲：网络块先进队列，按稳定节奏匀速吐字
+  let round = 0 // 已执行的工具轮数
+  let toolMsTotal = 0
+  let prevCallSig = ''
+  let prevResultSig = ''
+  let noProgressStreak = 0
+  let stallHint = '' // 停滞/续跑等系统提示，注入下一轮请求
+  let guardRetry = 0 // 元推理泄漏重试次数
+  let continueCount = 0 // 空响应/长度截断续跑次数
+  let accumulated = '' // 续写模式下已输出的最终正文
+  // 元推理泄漏守卫：模型把"工具额度用完了/我需要给出最终回答"这类内心戏当正文输出
+  const META_LEAK_RE = /工具调用次数已达上限|本轮无法写盘|我需要给出最终回答|不能再调用任何工具|工具调用额度|达到工具.{0,6}上限|无法再写文件/
+
+  for (;;) {
+    const budgetExceeded = round >= MAX_TOOL_ROUNDS || toolMsTotal >= TOOL_TIME_BUDGET_MS
+    const finalRound = budgetExceeded
+    // 打字机缓冲：网络块先进队列，按稳定节奏匀速吐字；续写模式下接在已输出正文之后
     const tw = createTypewriter({
       render: (text) => {
-        m.content = text
+        m.content = accumulated + text
         scrollBottom()
       },
     })
@@ -2004,6 +2068,7 @@ async function runAgent(currentConv, m, signal) {
         scrollBottom()
       },
     })
+    m.content = accumulated
     let res
     try {
       // live 工具记录容器提前就位：流式期间 onToolCallDelta 会往里塞「生成中」的 write_file 卡片
@@ -2016,8 +2081,8 @@ async function runAgent(currentConv, m, signal) {
         apiKey: (ov && ov.apiKey) || s.apiKey,
         model: actualModel,
         temperature: Number(s.temperature) || 0.7,
-        messages: buildApiMessages(currentConv, m.id, noMoreTools, rounds, actualModel),
-        tools: s.enableTools && !noMoreTools ? [...builtinTools, ...httpTools.value] : [],
+        messages: buildApiMessages(currentConv, m.id, { finalRound, stallHint, plan: m.plan || '', round }, rounds, actualModel),
+        tools: s.enableTools && !finalRound ? [...builtinTools, ...httpTools.value, ...mcpTools.value] : [],
         deepThink: !!s.deepThink,
         signal,
         onDelta: (d) => tw.push(d),
@@ -2055,40 +2120,65 @@ async function runAgent(currentConv, m, signal) {
     m.pastReasonings.push({ text: m.reasoning || '', ms: m.reasoning ? (m.lastThinkMs || 0) : 0 })
     m.reasoning = ''
     m.thinkStart = null
-    m.content = res.content
-    if (!res.content && !res.toolCalls.length) {
-      m.error = 'AI 返回了空内容' + (res.reasoning ? '（只有思考过程，见上方🧠块）' : '') + '，可重试或换一个模型。'
-      return
-    }
-    // 没有工具调用（或已达轮数上限、强制总结轮）→ 结束
-    if (!res.toolCalls.length || noMoreTools) {
+
+    // 安全兜底轮不再执行工具（正常流程不会走到这里）
+    const toolCalls = finalRound ? [] : res.toolCalls
+
+    // ---------- 最终答案路径（无工具调用） ----------
+    if (!toolCalls.length) {
+      const text = res.content || ''
+      // 空内容：自动续跑一次而不是直接报错（模型偶发空响应/只有思考）
+      if (!text.trim()) {
+        if (continueCount < 2 && !finalRound) {
+          continueCount++
+          stallHint = '你上一轮没有输出任何内容。请直接输出面向用户的完整回答，或继续调用工具完成任务。'
+          continue
+        }
+        m.content = accumulated
+        if (!accumulated.trim()) {
+          m.error = 'AI 返回了空内容' + (res.reasoning ? '（只有思考过程，见上方🧠块）' : '') + '，可重试或换一个模型。'
+        }
+        return
+      }
+      // 元推理泄漏守卫：丢弃自我叙述式的"无法继续"文本并重试一次
+      if (META_LEAK_RE.test(text) && guardRetry < 1 && !finalRound) {
+        guardRetry++
+        accumulated = ''
+        m.content = ''
+        stallHint = '请不要描述工具调用次数、额度、限制或你的思考过程，直接输出面向用户的最终答案或直接完成任务。'
+        continue
+      }
+      accumulated += text
+      m.content = accumulated
+      // 输出被长度截断：自动续写剩余内容（保留已输出部分）
+      if ((res.finishReason === 'length' || res.finishReason === 'max_tokens') && continueCount < 2) {
+        continueCount++
+        stallHint = '上一条回复因长度限制被截断，请紧接着未完成处继续输出剩余内容，不要重复已输出的部分。'
+        continue
+      }
       if (narrations.length) m.intermediate = [...narrations]
       return
     }
+
+    // ---------- 工具轮 ----------
     // 这轮带旁白且还要继续调工具 → 归档为过程记录，下一轮覆盖正文
     // 空白/纯空格旁白直接丢弃，重复的旁白也去重，避免过程记录出现空条目
+    accumulated = ''
     if (res.content && res.content.trim()) {
       const t = res.content.trim()
+      // 首轮模型给出的计划/步骤清单：存下来供后续轮次保持进度参照
+      if (round === 0 && !m.plan) m.plan = t.slice(0, 1200)
       if (narrations[narrations.length - 1] !== t) {
         narrations.push(t)
         m.intermediate = [...narrations]
       }
     }
 
-    // 记录当前工具轮数（界面显示"第 N/8 轮"，让用户知道还在正常推进）
-    m.toolRound = round + 1
-    for (const tc of res.toolCalls) {
-      let args = {}
-      try {
-        args = JSON.parse(tc.arguments || '{}')
-      } catch {}
-      // 熔断③：同一个工具累计调用 ≥3 次（参数不同也算）= 模型在反复换姿势核实（如挨个换天气网站）
-      toolNameCount[tc.name] = (toolNameCount[tc.name] || 0) + 1
-      if (toolNameCount[tc.name] >= 3) stuck = true
-      // 熔断①：和上一次完全相同的"工具+参数" = 模型在原地打转（如反复 fetch 同一 URL）
-      const callKey = tc.name + ':' + (tc.arguments || '')
-      if (callKey === lastCallKey) stuck = true
-      lastCallKey = callKey
+    // 本轮全部工具调用：先准备记录（含流式期间已创建的 write_file 卡片），
+    // 再决定执行方式——整批都是只读工具时并行执行（多页抓取/多文件读取提速），否则按顺序串行（写/命令保持副作用顺序）
+    const prepared = []
+    for (const tc of toolCalls) {
+      const args = parseToolArgs(tc.arguments)
       // 流式期间 onToolCallDelta 已创建的记录（write_file 卡片已在边生成边显示）：原地转正复用，保留已长出的代码
       const existing = tc.idx != null ? m.toolCalls.find((r) => r.idx === tc.idx) : null
       // 厂商可能不回传 id：这里生成一次并固定在记录上，后续每轮请求保持一致
@@ -2101,11 +2191,14 @@ async function runAgent(currentConv, m, signal) {
         rec.idx = tc.idx
         m.toolCalls.push(rec)
       }
-      scrollBottom()
+      prepared.push({ tc, args, rec })
+    }
+    scrollBottom()
+    const runOne = async ({ tc, args, rec }) => {
       let result
       const t0 = Date.now() // 步骤耗时：流程视图展示每步用时
       try {
-        result = await executeTool(tc.name, args, httpTools.value)
+        result = await executeTool(tc.name, args, [...httpTools.value, ...mcpTools.value])
       } catch (e) {
         result = '工具执行出错：' + (e.message || e)
       }
@@ -2113,10 +2206,36 @@ async function runAgent(currentConv, m, signal) {
       rec.result = String(result)
       // 失败的工具调用在流程视图里标红，而不是混在普通成功记录里
       rec.status = /工具执行出错|未找到|不支持|无法|permission|denied|ECONN|ENOENT/i.test(rec.result) ? 'error' : 'done'
-      // 熔断②：连续 2 次工具失败 → 不再重试，强制进入总结轮
-      failStreak = /工具执行出错|未找到|不支持|无法/i.test(rec.result) ? failStreak + 1 : 0
-      if (failStreak >= 2) stuck = true
+      recordTool(tc.name, { ok: rec.status === 'done', ms: rec.ms })
       scrollBottom()
+    }
+    const allParallelSafe = prepared.length > 1 && prepared.every((p) => isParallelTool(p.tc.name))
+    if (allParallelSafe) {
+      await Promise.all(prepared.map(runOne))
+    } else {
+      for (const p of prepared) await runOne(p)
+    }
+    round++
+    m.toolRound = round
+    toolMsTotal += prepared.reduce((a, p) => a + (p.rec.ms || 0), 0)
+
+    // 停滞检测（替代轮数熔断）：只有"相同调用+相同结果"原地打转或整轮全部失败才算无进展，
+    // 读多个文件/改多次文件属于正常推进，不受次数限制
+    const callSig = prepared.map((p) => p.tc.name + ':' + (p.tc.arguments || '')).join('|')
+    const resultSig = prepared.map((p) => String(p.rec.result || '').slice(0, 300)).join('|')
+    const allFailed = prepared.every((p) => p.rec.status === 'error')
+    if (callSig === prevCallSig && resultSig === prevResultSig) noProgressStreak++
+    else noProgressStreak = 0
+    prevCallSig = callSig
+    prevResultSig = resultSig
+    stallHint = ''
+    if (noProgressStreak >= 1) {
+      stallHint =
+        noProgressStreak >= 2
+          ? '你已经连续多轮重复相同的工具调用且结果完全一样。请停止重复：换一种方法（换关键词/换工具/换参数），或直接基于现有信息给出最终答案并说明阻塞原因。'
+          : '检测到本轮与上一轮的工具调用和结果完全相同（原地打转）。请换一种方法（换关键词/换工具/调整参数），或说明遇到的阻塞，不要再重复同样的调用。'
+    } else if (allFailed) {
+      stallHint = '本轮工具调用全部失败。请分析失败原因，换方法重试；若确实无法完成，直接向用户说明已完成部分与阻塞原因。'
     }
     // 本轮工具全部执行完毕：快照归档。下一轮请求会把它注入上下文（模型才能记住本轮结果），
     // 同时随消息持久化，跨用户轮次的对话也能保留完整的多轮工具历史
@@ -2236,6 +2355,29 @@ function stepStatus(t) {
   if (ERR_PAT.test(r)) return 'error'
   if (WARN_PAT.test(r)) return 'warn'
   return 'success'
+}
+
+/** 工具调用参数解析（带修复兜底）：模型偶发输出 ```json 包裹、尾逗号、前后带说明文字，尽量修复后再用 */
+function parseToolArgs(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return {}
+  try {
+    return JSON.parse(s)
+  } catch {}
+  let t = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim()
+  const a = t.indexOf('{')
+  const b = t.lastIndexOf('}')
+  if (a >= 0 && b > a) t = t.slice(a, b + 1)
+  t = t.replace(/,\s*([}\]])/g, '$1')
+  try {
+    return JSON.parse(t)
+  } catch {}
+  return {}
+}
+/** 工具是否只读（无副作用）：整批只读调用可并行执行，写文件/执行命令等保持串行 */
+function isParallelTool(name) {
+  const t = [...builtinTools, ...httpTools.value, ...mcpTools.value].find((x) => x.name === name)
+  return !!(t && t.parallel)
 }
 
 /** 流式中解析"不完整"的工具参数 JSON：整体解析失败时逐字段正则抽取（能容忍字符串值只传了一半） */
@@ -2475,6 +2617,8 @@ function thinkFlowOf(m) {
 }
 // 思考文本按行切分（供关键行加粗渲染），空行折叠为单个空串占位
 const THINK_KEY_RE = /结论|决定|选择|所以|综上|因此|判断|应(该|当)|确认|方案|风险/
+// 思考阶段标记（问题定义/信息盘点/方案推演/风险与自检/结论）：时间线里高亮为阶段小标题
+const THINK_STAGE_RE = /^\s*[①②③④⑤⑥]|^\s*\*{0,2}(问题定义|信息盘点|方案推演|风险与自检|风险验证|结论|需求理解|方案设计)\*{0,2}\s*[：:]/
 function thinkLines(text) {
   const lines = String(text || '').split('\n')
   const out = []
@@ -2516,7 +2660,7 @@ function thinkMetaOf(m) {
 }
 
 // ---------- 时间线（截图流程式）：Agent 模式走完整轨道，纯问答走精简轨道 ----------
-const TOOL_ROUND_CAP = 8
+const TOOL_ROUND_CAP = 30
 const isLiveMsg = (m) => m.id === streamingId.value && streaming.value
 /** 是否 Agent 工作流（出现过工具动作）：决定轨道用完整版还是纯问答精简版 */
 function tlIsAgent(m) {
