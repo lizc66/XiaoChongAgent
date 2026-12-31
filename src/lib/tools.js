@@ -1,5 +1,7 @@
 // 内置工具（Agent 可调用的本地能力）
 import { nowStr } from './storage.js'
+import { state } from '../store/app.js'
+import { runWorkflow } from './flowRunner.js'
 
 const NOTES_KEY = 'ai-workbench-notes'
 
@@ -490,6 +492,62 @@ export const builtinTools = [
       }
       cacheSet(url, out)
       return out
+    },
+  },
+  {
+    name: 'list_workflows',
+    parallel: true,
+    description: '列出用户在「操作流」里保存的多步提示词流水线（名称、步骤、定时配置），配合 run_workflow 使用',
+    parameters: { type: 'object', properties: {} },
+    run: async () => {
+      const list = state.workflows || []
+      if (!list.length) return '（还没有操作流。用户可在左侧「操作流」页面创建或从模板库新建）'
+      return list
+        .map((w, i) => {
+          const steps = (w.steps || []).map((s) => s.name).join(' → ')
+          const sch = w.schedule && w.schedule.enabled ? `（每天 ${w.schedule.time} 定时）` : ''
+          return `${i + 1}. ${w.name}${sch}\n   步骤：${steps || '（无）'}`
+        })
+        .join('\n')
+    },
+  },
+  {
+    name: 'run_workflow',
+    parallel: false,
+    description:
+      '运行用户保存的「操作流」（多步提示词流水线，步骤间自动传递变量）。用户说"跑一下周报操作流""执行润色工作流"等时调用。可先 list_workflows 查看有哪些操作流，按名称或序号指定。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '操作流名称（支持部分匹配）或序号（从 1 开始，来自 list_workflows）' },
+        input: { type: 'string', description: '本次运行的输入内容（对应步骤里的 {{输入}} 变量）；不传则使用操作流保存的输入' },
+      },
+      required: ['name'],
+    },
+    run: async ({ name, input }) => {
+      const list = state.workflows || []
+      if (!list.length) throw new Error('还没有任何操作流，无法运行')
+      const key = String(name || '').trim()
+      if (!key) throw new Error('缺少操作流名称')
+      let wf = null
+      if (/^\d+$/.test(key)) wf = list[Number(key) - 1] || null
+      if (!wf) wf = list.find((w) => w.name === key)
+      if (!wf) wf = list.find((w) => w.name.includes(key))
+      if (!wf) throw new Error('未找到操作流「' + key + '」，可用：' + list.map((w) => w.name).join('、'))
+      if (!wf.steps || !wf.steps.length) throw new Error('操作流「' + wf.name + '」没有步骤')
+      const wfInput = input !== undefined && String(input).trim() ? String(input) : wf.input || ''
+      const runCopy = { ...wf, input: wfInput }
+      const results = await runWorkflow(runCopy, {})
+      const last = results[results.length - 1]
+      const ok = !!last && last.status === 'done'
+      // 记录最近一次运行（与手动运行一致，供定时器判断"今天已运行过"）
+      wf.lastRunAt = new Date().toISOString()
+      wf.lastRunOk = ok
+      wf.lastRunAuto = false
+      const body = results
+        .map((r) => `【${r.name}】${r.status === 'done' ? '' : '（' + (r.error || '失败') + '）'}\n${r.output || ''}`)
+        .join('\n\n')
+      return `操作流「${wf.name}」运行${ok ? '完成' : '失败'}（共 ${results.length} 步）：\n\n` + body.slice(0, 8000) + (body.length > 8000 ? '\n…（内容已截断）' : '')
     },
   },
   {
