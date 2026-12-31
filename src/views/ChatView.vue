@@ -478,7 +478,8 @@
     <!-- 网页预览：右侧拉起的面板。三种模式：write_file 写出的本地文件（iframe src 加载）、
          AI 直接输出的 HTML/SVG 代码块（iframe srcdoc 渲染）、外部网页链接（经 /proxy 嵌入），对话内容被顶向左侧 -->
     <transition name="pane">
-      <div v-if="previewFile || previewContent || previewExternal" class="web-preview">
+      <div v-if="previewFile || previewContent || previewExternal" class="web-preview" :style="{ flexBasis: previewRatio * 100 + '%' }">
+        <div class="preview-resizer" title="拖动调整预览面板宽度" @mousedown.prevent="startResizePreview"></div>
         <div class="web-preview-bar">
           <span class="web-preview-path" :title="previewTitle">
             📄 {{ previewTitle }}
@@ -601,6 +602,41 @@ async function addFiles(files) {
       pendingFiles.value.push({ name: f.name, content })
     }
   }
+}
+
+// ---------- 预览面板宽度可拖拽调整（拖中间分隔条，比例持久化到 localStorage） ----------
+const PREVIEW_RATIO_KEY = 'preview-pane-ratio'
+function loadPreviewRatio() {
+  try {
+    const v = parseFloat(localStorage.getItem(PREVIEW_RATIO_KEY) || '')
+    if (Number.isFinite(v)) return Math.min(0.75, Math.max(0.2, v))
+  } catch {}
+  return 0.5
+}
+const previewRatio = ref(loadPreviewRatio())
+watch(previewRatio, (v) => {
+  try {
+    localStorage.setItem(PREVIEW_RATIO_KEY, String(v))
+  } catch {}
+})
+function startResizePreview(e) {
+  const box = e.currentTarget.closest('.web-preview')?.parentElement
+  const width = box ? box.clientWidth : window.innerWidth
+  if (!width) return
+  const startX = e.clientX
+  const startRatio = previewRatio.value
+  document.body.classList.add('resizing-preview')
+  const onMove = (ev) => {
+    const next = startRatio - (ev.clientX - startX) / width
+    previewRatio.value = Math.min(0.75, Math.max(0.2, next))
+  }
+  const onUp = () => {
+    document.body.classList.remove('resizing-preview')
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
 }
 
 // ---------- 网页预览：write_file 写出的本地文件（src 模式）+ AI 输出的 HTML/SVG 代码块（srcdoc 模式） ----------

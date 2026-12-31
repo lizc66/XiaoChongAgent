@@ -7,6 +7,8 @@
     </header>
 
     <div class="settings-body">
+    <div class="settings-cols">
+      <div class="settings-col">
       <!-- 模型服务 -->
       <section class="card set-card">
         <div class="set-card-head">
@@ -68,158 +70,36 @@
         </div>
       </section>
 
-      <!-- 模型清单：输入区模型切换下拉的可选项 -->
+      <!-- 联网搜索服务 -->
       <section class="card set-card">
         <div class="set-card-head">
           <span class="set-card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
           </span>
           <div class="set-card-title">
-            <strong>模型清单</strong>
-            <span>输入区 🤖 菜单里可快速切换的模型；每个模型可配独立的服务地址与 Key</span>
+            <strong>联网搜索服务</strong>
+            <span>web_search 工具的搜索源；内置引擎免费但易受反爬影响，配置 API 更稳定</span>
           </div>
         </div>
-        <div class="preset-head" aria-hidden="true">
-          <span>模型名</span><span>API 地址（留空跟随上方）</span><span>API Key（留空跟随上方）</span><span></span>
+        <div class="set-field">
+          <label>搜索服务</label>
+          <select class="input" v-model="state.settings.searchProvider">
+            <option value="builtin">内置免费（Bing / DuckDuckGo 网页抓取）</option>
+            <option value="tavily">Tavily API</option>
+            <option value="serper">Serper API（Google 结果）</option>
+          </select>
         </div>
-        <div v-for="(p, i) in state.settings.modelPresets" :key="i" class="preset-row">
-          <input class="input mono" v-model="p.model" placeholder="模型名，如 glm-4-flash" spellcheck="false" />
-          <input class="input mono" v-model="p.baseUrl" placeholder="https://api.deepseek.com/v1（留空跟随上方）" spellcheck="false" />
-          <input class="input mono preset-key" type="password" v-model="p.apiKey" placeholder="sk-..." spellcheck="false" />
-          <button class="cmd-del" type="button" title="从清单移除" @click="state.settings.modelPresets.splice(i, 1)">✕</button>
-        </div>
-        <div v-if="!state.settings.modelPresets.length" class="set-hint">清单已清空：输入区 🤖 菜单仍可手输任意模型名（跟随上方全局配置），只是不再展示预设列表。</div>
-        <button class="btn btn-sm cmd-add" type="button" @click="addPreset">＋ 添加模型</button>
-        <div class="set-hint preset-tip">提示：地址/Key 留空的模型使用上方「模型服务」的全局配置；为其它服务商的模型填上对应的地址与 Key 后，在输入区即可直接切换，不再报认证错误。</div>
-      </section>
-
-      <!-- 生成与能力 -->
-      <section class="card set-card">
-        <div class="set-card-head">
-          <span class="set-card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </span>
-          <div class="set-card-title">
-            <strong>生成与能力</strong>
-            <span>控制回复风格与 Agent 工具调用</span>
-          </div>
-        </div>
-
         <div class="set-field last">
-          <label>温度 <em>创造性</em></label>
-          <div class="temp-row">
-            <span class="temp-tag">精确</span>
-            <input class="temp-slider" type="range" min="0" max="1" step="0.1" v-model.number="state.settings.temperature" :style="tempStyle" />
-            <span class="temp-tag">创造</span>
-            <span class="temp-value">{{ state.settings.temperature }}</span>
+          <label>搜索 API Key <em>内置引擎无需填写</em></label>
+          <div class="key-wrap">
+            <input class="input mono" :type="showSearchKey ? 'text' : 'password'" v-model="state.settings.searchApiKey" placeholder="tvly-... / serper key" spellcheck="false" />
+            <button class="key-eye" type="button" :title="showSearchKey ? '隐藏' : '显示'" @click="showSearchKey = !showSearchKey">
+              <svg v-if="!showSearchKey" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
           </div>
+          <div class="set-hint">请求经本地 /proxy 转发；API 调用失败时自动回退内置引擎。</div>
         </div>
-
-        <div class="agent-row" @click="state.settings.enableTools = !state.settings.enableTools">
-          <span class="switch" :class="{ on: state.settings.enableTools }"></span>
-          <div class="agent-text">
-            <strong>允许 AI 调用本地工具（Agent 模式）</strong>
-            <span>开启后模型可执行文件读写、命令执行等本地操作完成任务</span>
-          </div>
-        </div>
-
-        <div class="agent-row" @click="state.settings.debugMode = !state.settings.debugMode">
-          <span class="switch" :class="{ on: state.settings.debugMode }"></span>
-          <div class="agent-text">
-            <strong>开发者调试面板</strong>
-            <span>开启后显示模型原始推理文本与完整工具返回；默认只展示业务流程摘要</span>
-          </div>
-        </div>
-
-        <div class="agent-row last" @click="state.settings.confirmRisky = !state.settings.confirmRisky">
-          <span class="switch" :class="{ on: state.settings.confirmRisky }"></span>
-          <div class="agent-text">
-            <strong>发送前确认敏感操作</strong>
-            <span>消息疑似包含删除 / 清空 / 格式化等危险指令时，发送前先弹窗确认，防止手滑</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- 自定义快捷指令 -->
-      <section class="card set-card">
-        <div class="set-card-head">
-          <span class="set-card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></svg>
-          </span>
-          <div class="set-card-title">
-            <strong>自定义快捷指令</strong>
-            <span>在输入框输入 / 触发，与内置指令一起显示；指令名建议用英文或拼音</span>
-          </div>
-        </div>
-        <div v-for="(c, i) in state.settings.customCommands" :key="i" class="cmd-row">
-          <input class="input mono cmd-cmd" v-model="c.cmd" placeholder="/指令名" spellcheck="false" />
-          <input class="input cmd-tpl" v-model="c.tpl" placeholder="消息模板，如：请把以下内容整理成表格……" />
-          <button class="cmd-del" type="button" title="删除该指令" @click="state.settings.customCommands.splice(i, 1)">✕</button>
-        </div>
-        <div v-if="!state.settings.customCommands.length" class="set-hint">还没有自定义指令。添加一条后，在输入框输入 / 即可看到。</div>
-        <button class="btn btn-sm cmd-add" type="button" @click="addCmd">＋ 添加指令</button>
-      </section>
-
-      <!-- 自定义 HTTP 工具（工具市场雏形） -->
-      <section class="card set-card">
-        <div class="set-card-head">
-          <span class="set-card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
-          </span>
-          <div class="set-card-title">
-            <strong>自定义 HTTP 工具</strong>
-            <span>填好接口信息即注册为 Agent 可调用的工具；请求经本地 /proxy 转发，URL 模板用 <code v-pre>{{参数名}}</code> 占位</span>
-          </div>
-        </div>
-
-        <details v-for="(tool, i) in state.settings.httpTools" :key="i" class="http-tool">
-          <summary>
-            <span class="http-tool-name">{{ tool.name || '未命名工具' }}</span>
-            <span class="http-tool-method" :class="(tool.method || 'GET').toLowerCase()">{{ tool.method || 'GET' }}</span>
-            <span class="http-tool-url">{{ tool.url }}</span>
-          </summary>
-          <div class="http-tool-body">
-            <div class="http-grid">
-              <div class="set-field">
-                <label>工具名（英文标识）</label>
-                <input class="input mono" v-model="tool.name" placeholder="weather" spellcheck="false" />
-              </div>
-              <div class="set-field">
-                <label>请求方法</label>
-                <select class="input" v-model="tool.method">
-                  <option>GET</option>
-                  <option>POST</option>
-                  <option>PUT</option>
-                  <option>PATCH</option>
-                  <option>DELETE</option>
-                </select>
-              </div>
-            </div>
-            <div class="set-field">
-              <label>给模型的描述（什么时候该调用它）</label>
-              <input class="input" v-model="tool.desc" placeholder="查询指定城市的实时天气" spellcheck="false" />
-            </div>
-            <div class="set-field">
-              <label>URL 模板</label>
-              <input class="input mono" v-model="tool.url" placeholder="https://api.example.com/weather?city={{city}}&key=xxx" spellcheck="false" />
-            </div>
-            <div class="set-field">
-              <label>参数（每行：名称|说明|必填）</label>
-              <textarea class="textarea" rows="2" v-model="tool.params" placeholder="city|城市中文名|必填" spellcheck="false"></textarea>
-            </div>
-            <div class="set-field">
-              <label>请求头（每行：Key: Value，可留空）</label>
-              <textarea class="textarea" rows="2" v-model="tool.headers" placeholder="Authorization: Bearer sk-..." spellcheck="false"></textarea>
-            </div>
-            <div class="set-field" v-if="!['GET', 'HEAD', 'DELETE'].includes(tool.method || 'GET')">
-              <label>请求体模板（JSON 字符串值需自带引号）</label>
-              <textarea class="textarea" rows="3" v-model="tool.body" placeholder='{"city": "{{city}}"}' spellcheck="false"></textarea>
-            </div>
-            <button class="btn btn-sm btn-danger" type="button" @click="state.settings.httpTools.splice(i, 1)">删除此工具</button>
-          </div>
-        </details>
-        <div v-if="!state.settings.httpTools.length" class="set-hint">还没有自定义工具。示例：名称 weather、GET、URL https://wttr.in/<code v-pre>{{city}}</code>?format=j1、参数 city|城市名|必填，添加后对话里问天气就会自动调用。</div>
-        <button class="btn btn-sm cmd-add" type="button" @click="addHttpTool">＋ 添加工具</button>
       </section>
 
       <!-- 语音识别（语音输入） -->
@@ -301,37 +181,73 @@
           </datalist>
         </div>
       </section>
-
-      <!-- 联网搜索服务 -->
+      </div>
+      <div class="settings-col">
+      <!-- 生成与能力 -->
       <section class="card set-card">
         <div class="set-card-head">
           <span class="set-card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </span>
           <div class="set-card-title">
-            <strong>联网搜索服务</strong>
-            <span>web_search 工具的搜索源；内置引擎免费但易受反爬影响，配置 API 更稳定</span>
+            <strong>生成与能力</strong>
+            <span>控制回复风格与 Agent 工具调用</span>
           </div>
         </div>
-        <div class="set-field">
-          <label>搜索服务</label>
-          <select class="input" v-model="state.settings.searchProvider">
-            <option value="builtin">内置免费（Bing / DuckDuckGo 网页抓取）</option>
-            <option value="tavily">Tavily API</option>
-            <option value="serper">Serper API（Google 结果）</option>
-          </select>
-        </div>
+
         <div class="set-field last">
-          <label>搜索 API Key <em>内置引擎无需填写</em></label>
-          <div class="key-wrap">
-            <input class="input mono" :type="showSearchKey ? 'text' : 'password'" v-model="state.settings.searchApiKey" placeholder="tvly-... / serper key" spellcheck="false" />
-            <button class="key-eye" type="button" :title="showSearchKey ? '隐藏' : '显示'" @click="showSearchKey = !showSearchKey">
-              <svg v-if="!showSearchKey" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-            </button>
+          <label>温度 <em>创造性</em></label>
+          <div class="temp-row">
+            <span class="temp-tag">精确</span>
+            <input class="temp-slider" type="range" min="0" max="1" step="0.1" v-model.number="state.settings.temperature" :style="tempStyle" />
+            <span class="temp-tag">创造</span>
+            <span class="temp-value">{{ state.settings.temperature }}</span>
           </div>
-          <div class="set-hint">请求经本地 /proxy 转发；API 调用失败时自动回退内置引擎。</div>
         </div>
+
+        <div class="agent-row" @click="state.settings.enableTools = !state.settings.enableTools">
+          <span class="switch" :class="{ on: state.settings.enableTools }"></span>
+          <div class="agent-text">
+            <strong>允许 AI 调用本地工具（Agent 模式）</strong>
+            <span>开启后模型可执行文件读写、命令执行等本地操作完成任务</span>
+          </div>
+        </div>
+
+        <div class="agent-row" @click="state.settings.debugMode = !state.settings.debugMode">
+          <span class="switch" :class="{ on: state.settings.debugMode }"></span>
+          <div class="agent-text">
+            <strong>开发者调试面板</strong>
+            <span>开启后显示模型原始推理文本与完整工具返回；默认只展示业务流程摘要</span>
+          </div>
+        </div>
+
+        <div class="agent-row last" @click="state.settings.confirmRisky = !state.settings.confirmRisky">
+          <span class="switch" :class="{ on: state.settings.confirmRisky }"></span>
+          <div class="agent-text">
+            <strong>发送前确认敏感操作</strong>
+            <span>消息疑似包含删除 / 清空 / 格式化等危险指令时，发送前先弹窗确认，防止手滑</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 自定义快捷指令 -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>自定义快捷指令</strong>
+            <span>在输入框输入 / 触发，与内置指令一起显示；指令名建议用英文或拼音</span>
+          </div>
+        </div>
+        <div v-for="(c, i) in state.settings.customCommands" :key="i" class="cmd-row">
+          <input class="input mono cmd-cmd" v-model="c.cmd" placeholder="/指令名" spellcheck="false" />
+          <input class="input cmd-tpl" v-model="c.tpl" placeholder="消息模板，如：请把以下内容整理成表格……" />
+          <button class="cmd-del" type="button" title="删除该指令" @click="state.settings.customCommands.splice(i, 1)">✕</button>
+        </div>
+        <div v-if="!state.settings.customCommands.length" class="set-hint">还没有自定义指令。添加一条后，在输入框输入 / 即可看到。</div>
+        <button class="btn btn-sm cmd-add" type="button" @click="addCmd">＋ 添加指令</button>
       </section>
 
       <!-- MCP 服务器 -->
@@ -368,6 +284,95 @@
           <button class="btn btn-sm cmd-add" type="button" @click="addMcpServer">＋ 添加服务器</button>
           <button v-if="state.settings.mcpServers.length" class="btn btn-sm" type="button" @click="refreshAllMcp">全部重连</button>
         </div>
+      </section>
+
+      <!-- 自定义 HTTP 工具（工具市场雏形） -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>自定义 HTTP 工具</strong>
+            <span>填好接口信息即注册为 Agent 可调用的工具；请求经本地 /proxy 转发，URL 模板用 <code v-pre>{{参数名}}</code> 占位</span>
+          </div>
+        </div>
+
+        <details v-for="(tool, i) in state.settings.httpTools" :key="i" class="http-tool">
+          <summary>
+            <span class="http-tool-name">{{ tool.name || '未命名工具' }}</span>
+            <span class="http-tool-method" :class="(tool.method || 'GET').toLowerCase()">{{ tool.method || 'GET' }}</span>
+            <span class="http-tool-url">{{ tool.url }}</span>
+          </summary>
+          <div class="http-tool-body">
+            <div class="http-grid">
+              <div class="set-field">
+                <label>工具名（英文标识）</label>
+                <input class="input mono" v-model="tool.name" placeholder="weather" spellcheck="false" />
+              </div>
+              <div class="set-field">
+                <label>请求方法</label>
+                <select class="input" v-model="tool.method">
+                  <option>GET</option>
+                  <option>POST</option>
+                  <option>PUT</option>
+                  <option>PATCH</option>
+                  <option>DELETE</option>
+                </select>
+              </div>
+            </div>
+            <div class="set-field">
+              <label>给模型的描述（什么时候该调用它）</label>
+              <input class="input" v-model="tool.desc" placeholder="查询指定城市的实时天气" spellcheck="false" />
+            </div>
+            <div class="set-field">
+              <label>URL 模板</label>
+              <input class="input mono" v-model="tool.url" placeholder="https://api.example.com/weather?city={{city}}&key=xxx" spellcheck="false" />
+            </div>
+            <div class="set-field">
+              <label>参数（每行：名称|说明|必填）</label>
+              <textarea class="textarea" rows="2" v-model="tool.params" placeholder="city|城市中文名|必填" spellcheck="false"></textarea>
+            </div>
+            <div class="set-field">
+              <label>请求头（每行：Key: Value，可留空）</label>
+              <textarea class="textarea" rows="2" v-model="tool.headers" placeholder="Authorization: Bearer sk-..." spellcheck="false"></textarea>
+            </div>
+            <div class="set-field" v-if="!['GET', 'HEAD', 'DELETE'].includes(tool.method || 'GET')">
+              <label>请求体模板（JSON 字符串值需自带引号）</label>
+              <textarea class="textarea" rows="3" v-model="tool.body" placeholder='{"city": "{{city}}"}' spellcheck="false"></textarea>
+            </div>
+            <button class="btn btn-sm btn-danger" type="button" @click="state.settings.httpTools.splice(i, 1)">删除此工具</button>
+          </div>
+        </details>
+        <div v-if="!state.settings.httpTools.length" class="set-hint">还没有自定义工具。示例：名称 weather、GET、URL https://wttr.in/<code v-pre>{{city}}</code>?format=j1、参数 city|城市名|必填，添加后对话里问天气就会自动调用。</div>
+        <button class="btn btn-sm cmd-add" type="button" @click="addHttpTool">＋ 添加工具</button>
+      </section>
+      </div>
+    </div>
+
+      <!-- 模型清单：输入区模型切换下拉的可选项 -->
+      <section class="card set-card">
+        <div class="set-card-head">
+          <span class="set-card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
+          </span>
+          <div class="set-card-title">
+            <strong>模型清单</strong>
+            <span>输入区 🤖 菜单里可快速切换的模型；每个模型可配独立的服务地址与 Key</span>
+          </div>
+        </div>
+        <div class="preset-head" aria-hidden="true">
+          <span>模型名</span><span>API 地址（留空跟随上方）</span><span>API Key（留空跟随上方）</span><span></span>
+        </div>
+        <div v-for="(p, i) in state.settings.modelPresets" :key="i" class="preset-row">
+          <input class="input mono" v-model="p.model" placeholder="模型名，如 glm-4-flash" spellcheck="false" />
+          <input class="input mono" v-model="p.baseUrl" placeholder="https://api.deepseek.com/v1（留空跟随上方）" spellcheck="false" />
+          <input class="input mono preset-key" type="password" v-model="p.apiKey" placeholder="sk-..." spellcheck="false" />
+          <button class="cmd-del" type="button" title="从清单移除" @click="state.settings.modelPresets.splice(i, 1)">✕</button>
+        </div>
+        <div v-if="!state.settings.modelPresets.length" class="set-hint">清单已清空：输入区 🤖 菜单仍可手输任意模型名（跟随上方全局配置），只是不再展示预设列表。</div>
+        <button class="btn btn-sm cmd-add" type="button" @click="addPreset">＋ 添加模型</button>
+        <div class="set-hint preset-tip">提示：地址/Key 留空的模型使用上方「模型服务」的全局配置；为其它服务商的模型填上对应的地址与 Key 后，在输入区即可直接切换，不再报认证错误。</div>
       </section>
 
       <!-- 工具调用统计 -->
